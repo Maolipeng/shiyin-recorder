@@ -26,6 +26,8 @@ final class RecordingSettings {
         static let saveSeparateStems = "shiyin.settings.saveSeparateStems"
         static let autoLabelDualTrackSpeakers = "shiyin.settings.autoLabelDualTrackSpeakers"
         static let defaultLanguage = "shiyin.settings.defaultLanguage"
+        static let liveTranslationEnabled = "shiyin.settings.liveTranslationEnabled"
+        static let translationTargetLanguage = "shiyin.settings.translationTargetLanguage"
     }
 
     static let gainRange: ClosedRange<Double> = 0.25...2.0
@@ -70,6 +72,16 @@ final class RecordingSettings {
         didSet { defaults.set(defaultLanguage.rawValue, forKey: Keys.defaultLanguage) }
     }
 
+    /// Whether to translate live subtitles in real time when live transcription is enabled (default false).
+    var liveTranslationEnabled: Bool {
+        didSet { defaults.set(liveTranslationEnabled, forKey: Keys.liveTranslationEnabled) }
+    }
+
+    /// Preferred target language for real-time and offline transcript translation.
+    var translationTargetLanguage: TranslationLanguage {
+        didSet { defaults.set(translationTargetLanguage.rawValue, forKey: Keys.translationTargetLanguage) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let storedSystem = defaults.object(forKey: Keys.systemGain) as? Double ?? 1.0
@@ -84,6 +96,13 @@ final class RecordingSettings {
             self.defaultLanguage = lang
         } else {
             self.defaultLanguage = .mandarin
+        }
+        self.liveTranslationEnabled = defaults.object(forKey: Keys.liveTranslationEnabled) as? Bool ?? false
+        if let rawTarget = defaults.string(forKey: Keys.translationTargetLanguage),
+           let target = TranslationLanguage(rawValue: rawTarget) {
+            self.translationTargetLanguage = target
+        } else {
+            self.translationTargetLanguage = .simplifiedChinese
         }
     }
 
@@ -113,6 +132,8 @@ final class RecordingSettings {
         saveSeparateStems = false
         autoLabelDualTrackSpeakers = true
         defaultLanguage = .mandarin
+        liveTranslationEnabled = false
+        translationTargetLanguage = .simplifiedChinese
     }
 
     static func clampGain(_ value: Double) -> Double {

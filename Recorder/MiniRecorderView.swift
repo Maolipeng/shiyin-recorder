@@ -18,7 +18,15 @@ struct RecorderRootView: View {
     }
 
     private var miniHeight: CGFloat {
-        miniTranscriptVisible ? 168 : 118
+        if !miniTranscriptVisible { return 118 }
+        return model.settings.liveTranslationEnabled ? 182 : 168
+    }
+
+    private var liveTranslationActive: Bool {
+        if #available(macOS 26.0, *) {
+            return model.isCapturing && model.transcription.liveEnabled && model.settings.liveTranslationEnabled
+        }
+        return false
     }
 
     var body: some View {
@@ -70,6 +78,12 @@ struct RecorderRootView: View {
         .onAppear {
             displayedMiniMode = model.isMiniMode
         }
+        .attachLiveTranslation(
+            isActive: liveTranslationActive,
+            source: model.transcription.language,
+            target: model.settings.translationTargetLanguage,
+            transcription: model.transcription
+        )
     }
 }
 
@@ -88,6 +102,22 @@ struct MiniRecorderView: View {
         if !partial.isEmpty { return partial }
         if let last = model.transcription.liveLines.last, !last.isEmpty { return last }
         return model.transcription.liveStatus.isEmpty ? "等待语音输入…" : model.transcription.liveStatus
+    }
+
+    private var latestTranslatedSubtitle: String? {
+        guard model.settings.liveTranslationEnabled else { return nil }
+        let partial = model.transcription.partialLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !partial.isEmpty {
+            let partialTr = model.transcription.partialTranslatedLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !partialTr.isEmpty { return partialTr }
+        }
+        if let lastTr = model.transcription.liveEntries.last?.translatedText, !lastTr.isEmpty {
+            return lastTr
+        }
+        if !model.transcription.liveTranslationStatus.isEmpty {
+            return model.transcription.liveTranslationStatus
+        }
+        return nil
     }
 
     var body: some View {
@@ -304,15 +334,23 @@ struct MiniRecorderView: View {
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color(red: 0.65, green: 0.85, blue: 1))
                             .padding(.top, 2)
-                        Text(latestSubtitle)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.90))
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(latestSubtitle)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(latestTranslatedSubtitle == nil ? 2 : 1)
+                            if let translated = latestTranslatedSubtitle {
+                                Text(translated)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Color(red: 0.65, green: 0.85, blue: 1).opacity(0.92))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, 13)
                     .padding(.vertical, 8)
-                    .frame(height: 50, alignment: .top)
+                    .frame(height: model.settings.liveTranslationEnabled ? 64 : 50, alignment: .top)
                     .background(.black.opacity(0.18))
                 }
             }

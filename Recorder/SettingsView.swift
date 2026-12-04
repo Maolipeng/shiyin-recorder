@@ -3,6 +3,10 @@ import SwiftUI
 struct SettingsView: View {
     let model: RecorderModel
 
+    @State private var pairSupport: TranslationPairSupport = .checking
+    @State private var downloadRequest: (id: UUID, sourceIdentifier: String, target: TranslationLanguage)?
+    @State private var downloadMessage: String?
+
     private var settings: RecordingSettings { model.settings }
 
     var body: some View {
@@ -67,6 +71,7 @@ struct SettingsView: View {
                     set: { newValue in
                         settings.defaultLanguage = newValue
                         model.transcription.language = newValue
+                        refreshPairSupport()
                     }
                 )) {
                     ForEach(TranscriptLanguage.allCases, id: \.self) { lang in
@@ -75,6 +80,43 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("语音转写")
+            }
+
+            Section {
+                Toggle("实时转写时同步实时翻译", isOn: $bindableSettings.liveTranslationEnabled)
+                    .disabled(!TranslationCompatibility.isFrameworkAvailableOnCurrentOS)
+
+                Picker("默认翻译目标语言", selection: $bindableSettings.translationTargetLanguage) {
+                    ForEach(TranslationLanguage.allCases) { target in
+                        Text(target.label).tag(target)
+                    }
+                }
+                .disabled(!TranslationCompatibility.isFrameworkAvailableOnCurrentOS)
+
+                LabeledContent("当前语言对兼容性") {
+                    HStack(spacing: 8) {
+                        Text(pairSupport.shortHint)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(pairSupportColor)
+                        if pairSupport == .needsDownload {
+                            Button("下载语言包") {
+                                downloadMessage = nil
+                                downloadRequest = (
+                                    id: UUID(),
+                                    sourceIdentifier: settings.defaultLanguage.rawValue,
+                                    target: settings.translationTargetLanguage
+                                )
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
+
+                Text(downloadMessage ?? pairSupport.detailedHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("离线翻译（macOS 15+）")
             }
 
             Section {
@@ -111,6 +153,31 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 510, height: 500)
+        .frame(width: 520, height: 610)
+        .onAppear { refreshPairSupport() }
+        .onChange(of: settings.defaultLanguage) { _, _ in refreshPairSupport() }
+        .onChange(of: settings.translationTargetLanguage) { _, _ in refreshPairSupport() }
+        .attachLanguagePackDownload(request: downloadRequest) { errorMsg in
+            downloadMessage = errorMsg
+            refreshPairSupport()
+        }
+    }
+
+    private var pairSupportColor: Color {
+        switch pairSupport {
+        case .installed: RecorderStyle.ok
+        case .needsDownload, .checking: RecorderStyle.modeBlue
+        case .unsupported, .sameLanguage, .osUnavailable: RecorderStyle.warn
+        }
+    }
+
+    private func refreshPairSupport() {
+        let source = settings.defaultLanguage.rawValue
+        let target = settings.translationTargetLanguage
+        pairSupport = .checking
+        Task {
+            let status = await TranslationCompatibility.check(sourceIdentifier: source, target: target)
+            await MainActor.run { pairSupport = status }
+        }
     }
 }

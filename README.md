@@ -2,15 +2,15 @@
 
 **简体中文** | [English](README_EN.md)
 
-> **零第三方依赖的原生 macOS 音频内录、双轨混录、声文同步回放与本地语音转写工作台**  
-> 基于 **Swift 6.0 · SwiftUI · Core Audio Process Tap · AVFoundation · Accelerate · SpeechAnalyzer** 构建
+> **零第三方依赖的原生 macOS 音频内录、双轨混录、声文同步回放与本地转写翻译工作台**  
+> 基于 **Swift 6.0 · SwiftUI · Core Audio Process Tap · AVFoundation · Accelerate · SpeechAnalyzer · Translation** 构建
 
 [![macOS](https://img.shields.io/badge/macOS-14.2%2B-000000?logo=apple&logoColor=white)](https://github.com/Maolipeng/shiyin-recorder/releases)
 [![Swift](https://img.shields.io/badge/Swift-6.0-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![Architecture](https://img.shields.io/badge/Arch-Apple%20Silicon%20%26%20Intel-1B74F2)](https://github.com/Maolipeng/shiyin-recorder/releases)
 [![Release](https://img.shields.io/github/v/release/Maolipeng/shiyin-recorder?label=Download&color=E5424E)](https://github.com/Maolipeng/shiyin-recorder/releases/latest)
 
-**拾音**是一款专为 macOS 打造的轻量级专业录音与本地转写工具。无需安装任何虚拟声卡驱动（如 BlackHole / Soundflower），也无需申请屏幕录制权限，即可直接采集系统声音、指定应用音频与麦克风输入，并支持**外部音视频拖入转写、双轨响度平衡与分轨保存、本地自动区分「我 / 对方」说话人、大屏声文同步跟读以及一键将结构化文稿发给 AI**。
+**拾音**是一款专为 macOS 打造的轻量级专业录音与本地转写工具。无需安装任何虚拟声卡驱动（如 BlackHole / Soundflower），也无需申请屏幕录制权限，即可直接采集系统声音、指定应用音频与麦克风输入，并支持**外部音视频拖入转写、双轨响度平衡与分轨保存、本地自动区分「我 / 对方」说话人、实时/离线双语翻译、大屏声文同步跟读以及一键将结构化文稿发给 AI**。
 
 ---
 
@@ -33,10 +33,15 @@
   - **原地转写**：未转写的录音可直接在大屏内一键启动本地转写，完成后无缝进入声文同步模式。
 - **非破坏性裁剪器**：基于 Accelerate `vDSP_maxmgv` 提取波形，画布同步标出重点标记竖线（右键标记可直接设为裁剪起点/终点），支持 `MM:SS.cc` 精确时间编辑、松手自动试听切点 3 秒与空格试听选段，另存裁剪副本不覆盖原录音。
 
-### 3. 本地隐私语音转写、双轨「我 / 对方」标注与「发给 AI」
+### 3. 本地隐私语音转写、离线/实时双语翻译、双轨「我 / 对方」标注与「发给 AI」
 - **完全离线的本地转写（macOS 26.0+）**：基于 Apple 原生 `SpeechAnalyzer`（优先 `SpeechTranscriber`，回退 `DictationTranscriber`），支持**普通话 / 英语 / 日语**，模型本地下载运行，音频绝不上传云端；实时转写通过无锁预分配环形缓冲（`LiveAudioTrack`）投喂，停止后直接落盘免重复重转。
+- **本机离线翻译与实时双语同传（macOS 15.0+，自动兼容降级）**：
+  - 基于 Apple 原生 `Translation` 框架，支持译为 **简体中文 / English / 日本語 / 한국어 / Français / Deutsch / Español** 7 种语言；
+  - **实时翻译**：开启「实时语音转写 → 实时翻译」后，主工作台实时字幕与 Mini 悬浮窗抽屉均同步逐句展示双语（含 280ms 防抖半句同传），停录后双语时间轴直接落盘；
+  - **整篇文稿离线翻译**：在大屏声文同步视图与转写弹窗中均可一键翻译并支持 **`双语 | 原文 | 译文`** 随时切换，双语全文搜索（搜中文可直接命中已翻译的英文录音）与双语导出全打通；
+  - **多版本与语言对兼容**：自动通过 `LanguageAvailability` 检测本机语言包状态（已就绪 / 一键拉起系统下载 / 暂不支持此语言对），在 macOS 14.x 或不支持的语言对下优雅降级并给出清晰提示，不影响录音与转写。
 - **自动区分「我 / 对方」说话人（默认开启）**：混合录音自动采集轻量 100ms 双轨活动包络（开启分轨保存时直接分轨独立识别合并），自动为每句标注 **`我`（麦克风）** 与 **`对方`（系统声音）**，在文稿视图、全文搜索摘录、TXT/SRT/Markdown 导出及发给 AI 的提示词中全程保留角色（可在偏好设置中按需关闭）。
-- **一键「发给 AI」与拖拽 `.md` 附件**：内置「结构化 Markdown（适配已有上下文）」、「会议纪要」与「课程笔记」三套模板（自动附带重点标记、时间码与说话人角色），支持一键复制或直接唤起 **ChatGPT / Gemini / Claude / DeepSeek / Kimi**；同时提供「拖给 AI」胶囊，可直接将 `.md` 文稿拖入任意 AI 桌面客户端或网页对话框作为附件。
+- **一键「发给 AI」与拖拽 `.md` 附件**：内置「结构化 Markdown（适配已有上下文）」、「会议纪要」与「课程笔记」三套模板（自动附带重点标记、时间码、双语译文与说话人角色），支持一键复制或直接唤起 **ChatGPT / Gemini / Claude / DeepSeek / Kimi**；同时提供「拖给 AI」胶囊，可直接将 `.md` 文稿拖入任意 AI 桌面客户端或网页对话框作为附件。
 
 ### 4. 外部音视频导入、资料库检索与多形态窗口
 - **拖入外部音视频文件转写与裁剪（`⇧⌘I`）**：支持直接将 `M4A / MP3 / WAV / FLAC / AIFF / CAF / AAC / MP4 / MOV / M4V` 文件拖入主窗口（或通过上传按钮批量选择），自动提取/无损拷贝音轨加入资料库（若处于某分类筛选下则直接归入该分类），立即享受倍速回放、波形裁剪、本地转写与发给 AI。
@@ -52,7 +57,7 @@
 
 前往 [GitHub Releases](https://github.com/Maolipeng/shiyin-recorder/releases/latest) 下载最新的 Universal 安装包（同时支持 Apple Silicon 与 Intel Mac）：
 
-1. 下载 `拾音-0.6.0-universal.dmg`（或 `.zip`），将 **拾音.app** 拖入「应用程序（Applications）」文件夹；
+1. 下载 `拾音-0.7.0-universal.dmg`（或 `.zip`），将 **拾音.app** 拖入「应用程序（Applications）」文件夹；
 2. 由于当前个人版本使用本地临时签名（未经过 Apple Developer ID 公证），首次从网络下载打开若遇到 macOS 拦截提示（“无法验证开发者”或“已损坏”），在终端执行一次以下命令即可正常使用：
    ```bash
    xattr -cr /Applications/拾音.app
@@ -100,13 +105,14 @@ flowchart LR
         Mix -.-> Profile["Application Support/拾音/SpeakerProfiles\n双轨说话人活动包络"]
     end
 
-    subgraph Speech["本地转写与 AI 协同 (macOS 26+)"]
+    subgraph Speech["本地转写、离线翻译与 AI 协同"]
         CW1 -.-> Ring["LiveAudioTrack\n无锁环形缓冲"]
         CW2 -.-> Ring
         Ring --> SA["SpeechAnalyzer\n实时 / 离线 / 双轨分轨转写"]
         Profile --> SA
         Stems -.-> SA
-        SA --> JSON["Application Support/拾音/Transcripts\n含「我 / 对方」说话人标注"]
+        SA --> TR["TranslationSupport\n实时 / 离线双语翻译 (macOS 15+)"]
+        TR --> JSON["Application Support/拾音/Transcripts\n含「我 / 对方」与双语译文"]
     end
 
     subgraph UI["SwiftUI 工作台 (@Observable)"]
@@ -143,8 +149,9 @@ flowchart LR
 │   ├── RecordingMix.swift              # HostTime 帧级对齐、自动响度平衡、软限幅混音与同步分轨
 │   ├── LiveAudioFeed.swift             # 无阻塞预分配环形缓冲（支持任意声道下混）
 │   ├── NativeTranscription.swift       # macOS 26 SpeechAnalyzer 封装与重采样序列
-│   ├── TranscriptionModel.swift        # 实时转写落盘、双轨分轨转写与可取消离线队列
-│   ├── TranscriptDocument.swift        # 转写模型、说话人标注、声文定位、SRT/Markdown/AI 模板
+│   ├── TranslationSupport.swift        # macOS 15+ Apple Translation 离线/实时翻译兼容层
+│   ├── TranscriptionModel.swift        # 实时转写/翻译落盘、双轨分轨转写与可取消离线队列
+│   ├── TranscriptDocument.swift        # 转写模型、双语译文、说话人标注、声文定位与 AI 模板
 │   ├── RecorderView.swift              # 主工作台、响应式单栏、拖拽导入浮层与底部回放条
 │   ├── ExpandedPlayerView.swift        # 沉浸式大屏放大播放器与声文同步跟读视图
 │   ├── MiniRecorderView.swift          # Mini 悬浮控台与 Core Animation 窗口变形控制器
@@ -154,7 +161,7 @@ flowchart LR
 │   ├── TranscriptView.swift            # 声文联动转写弹窗、发给 AI 与实时字幕面板
 │   └── Info.plist                      # 应用元信息与音频权限声明
 └── RecorderTests/
-    └── RecorderCoreTests.swift         # 21 项核心单元测试（混音/响度平衡/分轨/说话人/声文同步/导入等）
+    └── RecorderCoreTests.swift         # 24 项核心单元测试（混音/平衡/分轨/说话人/声文同步/翻译/导入等）
 ```
 
 ---
@@ -183,7 +190,7 @@ xcodebuild -project Recorder.xcodeproj -scheme Recorder -configuration Release -
 mkdir -p dist/staging
 cp -R build/ReleaseBuild/Build/Products/Release/Recorder.app "dist/staging/拾音.app"
 ln -s /Applications dist/staging/Applications
-hdiutil create -volname "拾音" -srcfolder dist/staging -ov -format UDZO "dist/拾音-0.6.0-universal.dmg"
+hdiutil create -volname "拾音" -srcfolder dist/staging -ov -format UDZO "dist/拾音-0.7.0-universal.dmg"
 ```
 
 ---

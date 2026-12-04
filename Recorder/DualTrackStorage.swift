@@ -138,7 +138,13 @@ struct SpeakerActivityProfile: Codable, Equatable, Sendable {
 
         return cues.map { cue in
             let speaker = classify(start: cue.start, end: cue.end, sysRef: sysRef, micRef: micRef)
-            return TranscriptCue(start: cue.start, end: cue.end, text: cue.text, speaker: speaker ?? cue.speaker)
+            return TranscriptCue(
+                start: cue.start,
+                end: cue.end,
+                text: cue.text,
+                speaker: speaker ?? cue.speaker,
+                translatedText: cue.translatedText
+            )
         }
     }
 

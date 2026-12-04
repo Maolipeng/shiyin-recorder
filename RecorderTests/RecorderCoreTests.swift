@@ -594,4 +594,78 @@ final class RecorderCoreTests: XCTestCase {
         // After final cue ends stays on final cue
         XCTAssertEqual(doc.activeCueIndex(at: 25.0), 3)
     }
+
+    // MARK: - Translation Compatibility & Bilingual Transcripts
+
+    func testTranslationLanguageMatchingAndRecommendations() {
+        XCTAssertTrue(TranslationLanguage.simplifiedChinese.isSameLanguage(as: .mandarin))
+        XCTAssertTrue(TranslationLanguage.simplifiedChinese.isSameLanguage(asSourceIdentifier: "zh-CN"))
+        XCTAssertFalse(TranslationLanguage.english.isSameLanguage(as: .mandarin))
+        XCTAssertTrue(TranslationLanguage.english.isSameLanguage(as: .english))
+        XCTAssertTrue(TranslationLanguage.japanese.isSameLanguage(as: .japanese))
+
+        XCTAssertEqual(TranslationLanguage.recommendedTarget(for: .mandarin), .english)
+        XCTAssertEqual(TranslationLanguage.recommendedTarget(for: .english), .simplifiedChinese)
+        XCTAssertEqual(TranslationLanguage.recommendedTarget(for: .japanese), .simplifiedChinese)
+    }
+
+    @MainActor
+    func testBilingualTranscriptFormattingSearchAndBackwardCompatibility() throws {
+        let baseDoc = TranscriptDocument(language: "en-US", cues: [
+            TranscriptCue(start: 0, end: 4, text: "Let's review the release roadmap.", speaker: .other),
+            TranscriptCue(start: 4.5, end: 8, text: "We can ship on Friday.", speaker: .me)
+        ])
+        XCTAssertFalse(baseDoc.hasTranslations)
+
+        let bilingual = baseDoc.applyingTranslations(
+            [0: "我们来评审发布路线图。", 1: "我们可以在周五发版。"],
+            targetLanguage: .simplifiedChinese
+        )
+        XCTAssertTrue(bilingual.hasTranslations)
+        XCTAssertEqual(bilingual.translatedLanguage, "zh-Hans")
+        XCTAssertEqual(bilingual.cues[0].displayText(for: .original), "Let's review the release roadmap.")
+        XCTAssertEqual(bilingual.cues[0].displayText(for: .translated), "我们来评审发布路线图。")
+
+        XCTAssertTrue(bilingual.plainText.contains("我们来评审发布路线图。"))
+        XCTAssertTrue(bilingual.subtitles.contains("我们可以在周五发版。"))
+
+        let md = bilingual.structuredMarkdown(title: "Sync Call")
+        XCTAssertTrue(md.contains("双语翻译"))
+        XCTAssertTrue(md.contains("> 我们来评审发布路线图。"))
+
+        // Bilingual full-text search matches translated Chinese keyword on an English recording
+        let url = URL(fileURLWithPath: "/tmp/sync-call.m4a")
+        let rec = RecorderModel.Recording(url: url, title: "Sync Call", date: .now, category: nil)
+        let hits = RecorderModel.searchRecordings([rec], query: "路线图", transcripts: [url: bilingual], bookmarks: [:])
+        XCTAssertEqual(hits.count, 1)
+        XCTAssertEqual(hits[0].transcriptHits.count, 1)
+
+        // Codable roundtrip & clearing translations
+        let encoded = try JSONEncoder().encode(bilingual)
+        let decoded = try JSONDecoder().decode(TranscriptDocument.self, from: encoded)
+        XCTAssertEqual(decoded.cues[1].translatedText, "我们可以在周五发版。")
+
+        let cleared = decoded.clearingTranslations()
+        XCTAssertFalse(cleared.hasTranslations)
+        XCTAssertNil(cleared.translatedLanguage)
+        XCTAssertNil(cleared.cues[0].translatedText)
+    }
+
+    @MainActor
+    func testTranslationSettingsDefaultsAndPersistence() {
+        let suite = "shiyin.tests.translation.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = RecordingSettings(defaults: defaults)
+        XCTAssertFalse(settings.liveTranslationEnabled)
+        XCTAssertEqual(settings.translationTargetLanguage, .simplifiedChinese)
+
+        settings.liveTranslationEnabled = true
+        settings.translationTargetLanguage = .japanese
+
+        let reloaded = RecordingSettings(defaults: defaults)
+        XCTAssertTrue(reloaded.liveTranslationEnabled)
+        XCTAssertEqual(reloaded.translationTargetLanguage, .japanese)
+    }
 }

@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+struct LiveTranscriptEntry: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let text: String
+    var translatedText: String?
+}
+
 @MainActor @Observable
 final class TranscriptionModel {
     enum State {
@@ -10,14 +16,19 @@ final class TranscriptionModel {
     struct LiveSummary: Sendable {
         let language: TranscriptLanguage
         let cues: [TranscriptCue]
+        let translatedLanguage: TranslationLanguage?
     }
 
     var liveEnabled = false
     var language = TranscriptLanguage.mandarin
     private(set) var liveStatus = ""
-    private(set) var liveLines: [String] = []
+    private(set) var liveTranslationStatus = ""
+    private(set) var liveEntries: [LiveTranscriptEntry] = []
     private(set) var partialLine = ""
+    private(set) var partialTranslatedLine = ""
     private(set) var documents: [String: State] = [:]
+
+    var liveLines: [String] { liveEntries.map(\.text) }
 
     var pendingCount: Int {
         documents.values.count { state in
@@ -31,8 +42,11 @@ final class TranscriptionModel {
     @ObservationIgnored private var liveTask: Task<Void, Never>?
     @ObservationIgnored private var liveOperation: UUID?
     @ObservationIgnored private var liveStartedAt: ContinuousClock.Instant?
-    @ObservationIgnored private var liveCues: [TranscriptCue] = []
+    @ObservationIgnored private var liveCues: [(entryID: UUID, cue: TranscriptCue)] = []
     @ObservationIgnored private var recordingLanguage: TranscriptLanguage?
+    @ObservationIgnored private var activeLiveTargetLanguage: TranslationLanguage?
+    @ObservationIgnored private var liveTranslationContinuation: AsyncStream<LiveTranslationJob>.Continuation?
+    @ObservationIgnored private var partialTranslateDebounce: Task<Void, Never>?
     @ObservationIgnored private var fileTask: Task<Void, Never>?
     @ObservationIgnored private var activeFileKey: String?
     @ObservationIgnored private var queued: [(key: String, url: URL, language: TranscriptLanguage, labelDualTrackSpeakers: Bool)] = []
@@ -40,14 +54,18 @@ final class TranscriptionModel {
     func beginLive(_ feed: LiveAudioFeed, language: TranscriptLanguage) {
         guard #available(macOS 26.0, *) else { return }
         liveTask?.cancel()
+        partialTranslateDebounce?.cancel()
+        partialTranslateDebounce = nil
         let operation = UUID()
         liveOperation = operation
         liveStartedAt = .now
         liveCues = []
         recordingLanguage = language
         liveStatus = "正在准备系统语音模型…"
-        liveLines = []
+        liveTranslationStatus = ""
+        liveEntries = []
         partialLine = ""
+        partialTranslatedLine = ""
         liveTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 _ = try await NativeTranscription.run(input: .live(feed), language: language) { [weak self] in
@@ -63,29 +81,123 @@ final class TranscriptionModel {
 
     func endLive() -> LiveSummary? {
         guard let previous = recordingLanguage else { return nil }
-        var collected = liveCues
+        partialTranslateDebounce?.cancel()
+        partialTranslateDebounce = nil
+        liveTranslationContinuation?.finish()
+        liveTranslationContinuation = nil
+
+        var collected = liveCues.map(\.cue)
         let trailing = partialLine.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trailing.isEmpty {
             let nowElapsed = liveElapsedSeconds()
             let start = max(collected.last?.end ?? 0, max(0, nowElapsed - 2))
             let end = max(start + 0.5, nowElapsed)
-            collected.append(TranscriptCue(start: start, end: end, text: trailing))
+            let trailingTranslation = partialTranslatedLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            collected.append(TranscriptCue(
+                start: start,
+                end: end,
+                text: trailing,
+                translatedText: trailingTranslation.isEmpty ? nil : trailingTranslation
+            ))
         }
+        let targetLang = collected.contains(where: { !($0.translatedText?.isEmpty ?? true) })
+            ? activeLiveTargetLanguage
+            : nil
+
         recordingLanguage = nil
+        activeLiveTargetLanguage = nil
         liveOperation = nil
         liveStartedAt = nil
         liveCues = []
         partialLine = ""
+        partialTranslatedLine = ""
+        liveTranslationStatus = ""
         liveTask?.cancel()
         liveTask = nil
-        return LiveSummary(language: previous, cues: collected)
+        return LiveSummary(language: previous, cues: collected, translatedLanguage: targetLang)
     }
 
-    func storeLiveTranscript(_ cues: [TranscriptCue], language: TranscriptLanguage, for audio: URL) throws {
+    // MARK: - Live Translation Stream Bridge
+
+    func beginLiveTranslationStream(targetLanguage: TranslationLanguage) -> AsyncStream<LiveTranslationJob> {
+        liveTranslationContinuation?.finish()
+        activeLiveTargetLanguage = targetLanguage
+        liveTranslationStatus = "正在准备实时翻译…"
+        return AsyncStream<LiveTranslationJob> { continuation in
+            self.liveTranslationContinuation = continuation
+            // Backfill any finalized lines that arrived just before the session became ready
+            for entry in self.liveEntries where entry.translatedText == nil {
+                continuation.yield(LiveTranslationJob(entryID: entry.id, text: entry.text, isPartial: false))
+            }
+            let currentPartial = self.partialLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !currentPartial.isEmpty {
+                continuation.yield(LiveTranslationJob(entryID: nil, text: currentPartial, isPartial: true))
+            }
+        }
+    }
+
+    func setLiveTranslationStatus(_ status: String) {
+        liveTranslationStatus = status
+    }
+
+    func applyLiveTranslation(entryID: UUID?, isPartial: Bool, translatedText: String) {
+        let trimmed = translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if isPartial {
+            guard !partialLine.isEmpty else { return }
+            partialTranslatedLine = trimmed
+            return
+        }
+        guard let entryID else { return }
+        if let idx = liveEntries.firstIndex(where: { $0.id == entryID }) {
+            liveEntries[idx].translatedText = trimmed
+        }
+        if let cueIdx = liveCues.firstIndex(where: { $0.entryID == entryID }) {
+            let existing = liveCues[cueIdx].cue
+            liveCues[cueIdx].cue = TranscriptCue(
+                start: existing.start,
+                end: existing.end,
+                text: existing.text,
+                speaker: existing.speaker,
+                translatedText: trimmed
+            )
+        }
+    }
+
+    // MARK: - Document Storage & Batch Translation
+
+    func storeLiveTranscript(
+        _ cues: [TranscriptCue],
+        language: TranscriptLanguage,
+        translatedLanguage: TranslationLanguage? = nil,
+        for audio: URL
+    ) throws {
         let key = try TranscriptStore.key(for: audio)
-        let document = TranscriptDocument(language: language.rawValue, cues: cues.sorted { $0.start < $1.start })
+        let document = TranscriptDocument(
+            language: language.rawValue,
+            cues: cues.sorted { $0.start < $1.start },
+            translatedLanguage: translatedLanguage?.rawValue
+        )
         try TranscriptStore.save(document, for: key)
         documents[key] = .ready(document)
+    }
+
+    func applyDocumentTranslations(
+        _ translations: [Int: String],
+        targetLanguage: TranslationLanguage,
+        for key: String
+    ) throws {
+        guard case let .ready(existing) = documents[key] else { return }
+        let updated = existing.applyingTranslations(translations, targetLanguage: targetLanguage)
+        try TranscriptStore.save(updated, for: key)
+        documents[key] = .ready(updated)
+    }
+
+    func clearDocumentTranslations(for key: String) throws {
+        guard case let .ready(existing) = documents[key] else { return }
+        let updated = existing.clearingTranslations()
+        try TranscriptStore.save(updated, for: key)
+        documents[key] = .ready(updated)
     }
 
     func load(_ key: String) {
@@ -260,17 +372,34 @@ final class TranscriptionModel {
     private func receiveLive(_ update: LiveTranscriptUpdate, operation: UUID) {
         guard liveOperation == operation else { return }
         if update.isFinal {
+            partialTranslateDebounce?.cancel()
+            partialTranslateDebounce = nil
             if !update.text.isEmpty {
-                liveLines.append(update.text)
+                let entryID = UUID()
+                liveEntries.append(LiveTranscriptEntry(id: entryID, text: update.text, translatedText: nil))
                 let fallbackNow = liveElapsedSeconds()
-                let cueStart = update.start ?? max(liveCues.last?.end ?? 0, max(0, fallbackNow - 2))
+                let cueStart = update.start ?? max(liveCues.last?.cue.end ?? 0, max(0, fallbackNow - 2))
                 let cueEnd = update.end ?? max(cueStart + 0.5, fallbackNow)
-                liveCues.append(TranscriptCue(start: cueStart, end: max(cueStart + 0.001, cueEnd), text: update.text))
+                let cue = TranscriptCue(start: cueStart, end: max(cueStart + 0.001, cueEnd), text: update.text)
+                liveCues.append((entryID: entryID, cue: cue))
+                liveTranslationContinuation?.yield(LiveTranslationJob(entryID: entryID, text: update.text, isPartial: false))
             }
-            if liveLines.count > 24 { liveLines.removeFirst(liveLines.count - 24) }
+            if liveEntries.count > 24 { liveEntries.removeFirst(liveEntries.count - 24) }
             partialLine = ""
+            partialTranslatedLine = ""
         } else {
             partialLine = update.text
+            if update.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                partialTranslatedLine = ""
+            } else if let continuation = liveTranslationContinuation {
+                let textSnapshot = update.text
+                partialTranslateDebounce?.cancel()
+                partialTranslateDebounce = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(280))
+                    guard !Task.isCancelled, self?.partialLine == textSnapshot else { return }
+                    continuation.yield(LiveTranslationJob(entryID: nil, text: textSnapshot, isPartial: true))
+                }
+            }
         }
     }
 

@@ -10,6 +10,9 @@ struct TranscriptView: View {
     @State private var key: String?
     @State private var language = TranscriptLanguage.mandarin
     @State private var searchQuery = ""
+    @State private var displayMode: TranscriptDisplayMode = .bilingual
+    @State private var isTranslating = false
+    @State private var translationTrigger: DocumentTranslationTrigger?
     @State private var copiedFeedback: String?
     @State private var error: String?
 
@@ -47,6 +50,20 @@ struct TranscriptView: View {
                 Spacer(minLength: 8)
                 if case let .ready(document) = state {
                     HStack(spacing: 6) {
+                        transcriptTranslationMenu(document: document)
+
+                        if document.hasTranslations {
+                            Picker("显示模式", selection: $displayMode) {
+                                ForEach(TranscriptDisplayMode.allCases, id: \.self) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(width: 114)
+                        }
+
                         HStack(spacing: 5) {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 11))
@@ -64,7 +81,7 @@ struct TranscriptView: View {
                             }
                         }
                         .padding(.horizontal, 8)
-                        .frame(width: 148, height: 28)
+                        .frame(width: 126, height: 28)
                         .background(RecorderStyle.wellSurface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -335,7 +352,7 @@ struct TranscriptView: View {
             }
         }
         .padding(22)
-        .frame(width: 600, height: 452)
+        .frame(width: 680, height: 480)
         .onAppear {
             do {
                 let identifier = try TranscriptStore.key(for: recording.url)
@@ -348,6 +365,97 @@ struct TranscriptView: View {
                 self.error = error.localizedDescription
             }
         }
+        .attachDocumentTranslation(
+            trigger: translationTrigger,
+            onProgress: { active in
+                isTranslating = active
+                if active { error = nil }
+            },
+            onComplete: { map, target in
+                guard let key else { return }
+                do {
+                    try model.applyDocumentTranslations(map, targetLanguage: target, for: key)
+                    displayMode = .bilingual
+                    copiedFeedback = "已完成离线翻译（→ \(target.label)）"
+                    recorder.refreshTranscriptBadges()
+                    Task {
+                        try? await Task.sleep(for: .seconds(2.4))
+                        if copiedFeedback == "已完成离线翻译（→ \(target.label)）" { copiedFeedback = nil }
+                    }
+                } catch {
+                    self.error = "保存译文失败：\(error.localizedDescription)"
+                }
+            },
+            onError: { message in
+                self.error = message
+            }
+        )
+    }
+
+    private func transcriptTranslationMenu(document: TranscriptDocument) -> some View {
+        let availableTargets = TranslationLanguage.allCases.filter {
+            !$0.isSameLanguage(asSourceIdentifier: document.language)
+        }
+        return Menu {
+            if TranslationCompatibility.isFrameworkAvailableOnCurrentOS {
+                Section("本机离线翻译为…") {
+                    ForEach(availableTargets) { target in
+                        Button {
+                            error = nil
+                            translationTrigger = DocumentTranslationTrigger(
+                                sourceIdentifier: document.language,
+                                target: target,
+                                texts: document.cues.map(\.text)
+                            )
+                        } label: {
+                            if document.translatedLanguage == target.rawValue {
+                                Label(target.label, systemImage: "checkmark")
+                            } else {
+                                Text(target.label)
+                            }
+                        }
+                    }
+                }
+                if document.hasTranslations, let key {
+                    Divider()
+                    Button("清除译文", role: .destructive) {
+                        do {
+                            try model.clearDocumentTranslations(for: key)
+                            recorder.refreshTranscriptBadges()
+                        } catch {
+                            self.error = error.localizedDescription
+                        }
+                    }
+                }
+            } else {
+                Text("本机离线翻译需要 macOS 15.0 或更高版本")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if isTranslating {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "translate")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                Text(isTranslating ? "翻译中" : (document.hasTranslations ? "译文" : "翻译"))
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(document.hasTranslations ? RecorderStyle.modeBlue : .secondary)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(
+                document.hasTranslations ? RecorderStyle.modeBlue.opacity(0.12) : RecorderStyle.pillBackground,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(isTranslating)
+        .help(TranslationCompatibility.isFrameworkAvailableOnCurrentOS
+              ? "将文稿本机离线翻译为其他语言"
+              : "本机离线翻译需要 macOS 15.0 或更高版本")
     }
 
     private func transcriptList(document: TranscriptDocument) -> some View {
@@ -356,6 +464,7 @@ struct TranscriptView: View {
             ? document.cues
             : document.cues.filter {
                 $0.text.localizedStandardContains(term)
+                    || ($0.translatedText?.localizedStandardContains(term) == true)
                     || ($0.speaker?.label.localizedStandardContains(term) == true)
             }
         let activeIndex = activeCueIndex(in: cues)
@@ -404,11 +513,20 @@ struct TranscriptView: View {
                                             )
                                     }
 
-                                    Text(cue.text)
-                                        .font(.system(size: 13))
-                                        .lineSpacing(3)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(cue.displayText(for: displayMode))
+                                            .font(.system(size: 13))
+                                            .lineSpacing(3)
+                                            .textSelection(.enabled)
+                                        if displayMode == .bilingual, let translated = cue.translatedText, !translated.isEmpty {
+                                            Text(translated)
+                                                .font(.system(size: 12))
+                                                .lineSpacing(2.5)
+                                                .foregroundStyle(RecorderStyle.modeBlue)
+                                                .textSelection(.enabled)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
 
                                     if let mark = bookmarkNear(cue: cue) {
                                         HStack(spacing: 3) {
@@ -572,13 +690,28 @@ struct LiveTranscriptPane: View {
     var showHeader: Bool = true
     @State private var copied = false
 
+    private var hasAnyTranslation: Bool {
+        !model.partialTranslatedLine.isEmpty
+            || model.liveEntries.contains(where: { !($0.translatedText?.isEmpty ?? true) })
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showHeader {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("实时转写").font(.system(size: 18, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                        Text(model.liveStatus).font(.caption).foregroundStyle(.secondary)
+                        Text(model.liveTranslationStatus.isEmpty ? "实时转写" : "实时转写与翻译")
+                            .font(.system(size: 18, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        HStack(spacing: 8) {
+                            Text(model.liveStatus).font(.caption).foregroundStyle(.secondary)
+                            if !model.liveTranslationStatus.isEmpty {
+                                Text("·").font(.caption).foregroundStyle(.tertiary)
+                                Text(model.liveTranslationStatus)
+                                    .font(.caption)
+                                    .foregroundStyle(RecorderStyle.modeBlue)
+                            }
+                        }
                     }
                     Spacer()
                 }
@@ -588,18 +721,34 @@ struct LiveTranscriptPane: View {
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(model.liveLines.enumerated()), id: \.offset) { _, text in
-                            Text(text)
-                                .font(.system(size: 14))
-                                .lineSpacing(4)
+                        ForEach(model.liveEntries) { entry in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(entry.text)
+                                    .font(.system(size: 14))
+                                    .lineSpacing(4)
+                                if let translated = entry.translatedText, !translated.isEmpty {
+                                    Text(translated)
+                                        .font(.system(size: 13))
+                                        .lineSpacing(3.5)
+                                        .foregroundStyle(RecorderStyle.modeBlue)
+                                }
+                            }
                         }
                         if !model.partialLine.isEmpty {
-                            Text(model.partialLine)
-                                .font(.system(size: 14))
-                                .lineSpacing(4)
-                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(model.partialLine)
+                                    .font(.system(size: 14))
+                                    .lineSpacing(4)
+                                    .foregroundStyle(.secondary)
+                                if !model.partialTranslatedLine.isEmpty {
+                                    Text(model.partialTranslatedLine)
+                                        .font(.system(size: 13))
+                                        .lineSpacing(3.5)
+                                        .foregroundStyle(RecorderStyle.modeBlue.opacity(0.75))
+                                }
+                            }
                         }
-                        if model.liveLines.isEmpty && model.partialLine.isEmpty {
+                        if model.liveEntries.isEmpty && model.partialLine.isEmpty {
                             VStack(spacing: 8) {
                                 Image(systemName: "waveform.and.magnifyingglass")
                                     .font(.system(size: 24, weight: .light))
@@ -618,20 +767,29 @@ struct LiveTranscriptPane: View {
                     .padding(.vertical, 20)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .onChange(of: model.liveLines) { _, _ in reader.scrollTo("end", anchor: .bottom) }
+                .onChange(of: model.liveEntries) { _, _ in reader.scrollTo("end", anchor: .bottom) }
                 .onChange(of: model.partialLine) { _, _ in reader.scrollTo("end", anchor: .bottom) }
+                .onChange(of: model.partialTranslatedLine) { _, _ in reader.scrollTo("end", anchor: .bottom) }
             }
 
-            if !model.liveLines.isEmpty {
+            if !model.liveEntries.isEmpty {
                 Rectangle().fill(RecorderStyle.hairline).frame(height: 0.75)
                 HStack {
-                    Text("已识别 \(model.liveLines.count) 句，停止后自动生成完整时间轴")
+                    Text(hasAnyTranslation
+                         ? "已识别 \(model.liveEntries.count) 句，停止后自动保存双语时间轴"
+                         : "已识别 \(model.liveEntries.count) 句，停止后自动生成完整时间轴")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
+                        let content = model.liveEntries.map { entry in
+                            if let tr = entry.translatedText, !tr.isEmpty {
+                                return "\(entry.text)\n\(tr)"
+                            }
+                            return entry.text
+                        }.joined(separator: "\n")
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(model.liveLines.joined(separator: "\n"), forType: .string)
+                        NSPasteboard.general.setString(content, forType: .string)
                         copied = true
                         Task {
                             try? await Task.sleep(for: .seconds(1.5))

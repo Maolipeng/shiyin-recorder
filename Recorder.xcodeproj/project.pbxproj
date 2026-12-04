@@ -21,6 +21,7 @@
 		75F2AE65F40DE501F89B4A53 /* RecorderModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ECB373789DC11507093DFAF /* RecorderModel.swift */; };
 		8CE4C80DAAD41E8AE8C62B9F /* GlobalHotKeyCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD69B73C9019F695FD534128 /* GlobalHotKeyCenter.swift */; };
 		90FB52FEEBB7DC4FF1952B82 /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9AB300278019FD4ED9ADF5 /* AudioCapture.swift */; };
+		930C7F8000AA93C2861C8403 /* TranslationSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5697B52F950FF4CE8D7C096 /* TranslationSupport.swift */; };
 		994D323414183BA2729970E0 /* TranscriptionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80058C47F2A1E76CE1F6FB24 /* TranscriptionModel.swift */; };
 		AA009352FD0CB4E43142D5AF /* DualTrackStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5D6434AB2579F940AAD743 /* DualTrackStorage.swift */; };
 		B7C630081B154FAED347AED2 /* RecorderStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8034D3014BC84AAF704731C /* RecorderStyle.swift */; };
@@ -63,6 +64,7 @@
 		9FB685EED653D8CC1E1437F3 /* RecordingTrimView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingTrimView.swift; sourceTree = "<group>"; };
 		BD69B73C9019F695FD534128 /* GlobalHotKeyCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalHotKeyCenter.swift; sourceTree = "<group>"; };
 		C1836105B30BA6449F7CAAEF /* LiveAudioFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioFeed.swift; sourceTree = "<group>"; };
+		C5697B52F950FF4CE8D7C096 /* TranslationSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationSupport.swift; sourceTree = "<group>"; };
 		C827C92A6BC34306C0472557 /* NativeTranscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTranscription.swift; sourceTree = "<group>"; };
 		DC26D882EA34E4D53B962131 /* RecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderView.swift; sourceTree = "<group>"; };
 		E198C3CAE095A97FBBB1C7B1 /* Recorder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Recorder.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -124,6 +126,7 @@
 				38E006552D94EDA5BCC358E1 /* TranscriptDocument.swift */,
 				80058C47F2A1E76CE1F6FB24 /* TranscriptionModel.swift */,
 				45C001F218AC4E4295AB675C /* TranscriptView.swift */,
+				C5697B52F950FF4CE8D7C096 /* TranslationSupport.swift */,
 				1E9DBE83A5CB04C74815459B /* TrimWaveform.swift */,
 			);
 			path = Recorder;
@@ -242,6 +245,7 @@
 				C893A2FD497FC95B79FE7E3E /* TranscriptDocument.swift in Sources */,
 				584F4CC684B70F975AE47563 /* TranscriptView.swift in Sources */,
 				994D323414183BA2729970E0 /* TranscriptionModel.swift in Sources */,
+				930C7F8000AA93C2861C8403 /* TranslationSupport.swift in Sources */,
 				CA7CBCFAD2928422C71EB8AE /* TrimWaveform.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

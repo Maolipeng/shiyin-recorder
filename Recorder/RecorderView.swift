@@ -22,6 +22,8 @@ struct RecorderView: View {
     @State private var isDropTargeted = false
     @State private var isPlayerExpanded = false
     @State private var recordingDotPulse = false
+    @State private var liveTranslationSupport: TranslationPairSupport = .checking
+    @State private var languagePackDownloadRequest: (id: UUID, sourceIdentifier: String, target: TranslationLanguage)?
     @FocusState private var searchFocused: Bool
 
     private static let compactBreakpoint: CGFloat = 660
@@ -168,6 +170,26 @@ struct RecorderView: View {
         .onAppear {
             model.refreshRecordings()
             refreshAppsIfNeeded()
+            refreshLiveTranslationSupport()
+        }
+        .onChange(of: model.transcription.language) { _, newSource in
+            if model.settings.liveTranslationEnabled,
+               model.settings.translationTargetLanguage.isSameLanguage(as: newSource) {
+                model.settings.translationTargetLanguage = TranslationLanguage.recommendedTarget(for: newSource)
+            }
+            refreshLiveTranslationSupport()
+        }
+        .onChange(of: model.settings.translationTargetLanguage) { _, _ in
+            refreshLiveTranslationSupport()
+        }
+        .onChange(of: model.settings.liveTranslationEnabled) { _, enabled in
+            if enabled && model.settings.translationTargetLanguage.isSameLanguage(as: model.transcription.language) {
+                model.settings.translationTargetLanguage = TranslationLanguage.recommendedTarget(for: model.transcription.language)
+            }
+            refreshLiveTranslationSupport()
+        }
+        .attachLanguagePackDownload(request: languagePackDownloadRequest) { _ in
+            refreshLiveTranslationSupport()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -757,6 +779,67 @@ struct RecorderView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
+
+                        if model.transcription.liveEnabled {
+                            Rectangle()
+                                .fill(RecorderStyle.hairline)
+                                .frame(height: 0.75)
+                                .padding(.horizontal, 12)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Toggle("实时翻译", isOn: Binding(
+                                        get: { model.settings.liveTranslationEnabled },
+                                        set: { model.settings.liveTranslationEnabled = $0 }
+                                    ))
+                                    .toggleStyle(.checkbox)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .disabled(!TranslationCompatibility.isFrameworkAvailableOnCurrentOS)
+
+                                    Spacer(minLength: 4)
+
+                                    Picker("译文语言", selection: Binding(
+                                        get: { model.settings.translationTargetLanguage },
+                                        set: { model.settings.translationTargetLanguage = $0 }
+                                    )) {
+                                        ForEach(TranslationLanguage.allCases) { target in
+                                            Text("→ \(target.label)").tag(target)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .controlSize(.small)
+                                    .frame(width: 102)
+                                    .opacity(model.settings.liveTranslationEnabled ? 1 : 0.4)
+                                    .disabled(!model.settings.liveTranslationEnabled)
+                                }
+
+                                if model.settings.liveTranslationEnabled {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(liveTranslationSupportColor)
+                                            .frame(width: 6, height: 6)
+                                        Text(liveTranslationSupport.shortHint)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        if liveTranslationSupport == .needsDownload {
+                                            Button("下载语言包") {
+                                                languagePackDownloadRequest = (
+                                                    id: UUID(),
+                                                    sourceIdentifier: model.transcription.language.rawValue,
+                                                    target: model.settings.translationTargetLanguage
+                                                )
+                                            }
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .buttonStyle(.link)
+                                        }
+                                    }
+                                    .help(liveTranslationSupport.detailedHint)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                        }
                     }
                 }
                 .background(RecorderStyle.controlSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -1478,6 +1561,26 @@ struct RecorderView: View {
 
     private var clockText: String {
         formatShortClock(model.elapsed)
+    }
+
+    private var liveTranslationSupportColor: Color {
+        switch liveTranslationSupport {
+        case .installed: RecorderStyle.ok
+        case .needsDownload, .checking: RecorderStyle.modeBlue
+        case .unsupported, .sameLanguage, .osUnavailable: RecorderStyle.warn
+        }
+    }
+
+    private func refreshLiveTranslationSupport() {
+        let source = model.transcription.language.rawValue
+        let target = model.settings.translationTargetLanguage
+        liveTranslationSupport = .checking
+        Task {
+            let status = await TranslationCompatibility.check(sourceIdentifier: source, target: target)
+            await MainActor.run {
+                liveTranslationSupport = status
+            }
+        }
     }
 }
 

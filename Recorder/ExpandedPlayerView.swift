@@ -14,6 +14,9 @@ struct ExpandedPlayerView: View {
     @State private var language = TranscriptLanguage.mandarin
     @State private var searchQuery = ""
     @State private var autoFollow = true
+    @State private var displayMode: TranscriptDisplayMode = .bilingual
+    @State private var isTranslating = false
+    @State private var translationTrigger: DocumentTranslationTrigger?
     @State private var copiedFeedback: String?
     @State private var error: String?
     @FocusState private var searchFocused: Bool
@@ -114,8 +117,35 @@ struct ExpandedPlayerView: View {
         .onChange(of: recording.url) { _, _ in
             searchQuery = ""
             error = nil
+            isTranslating = false
+            translationTrigger = nil
             loadTranscriptKey()
         }
+        .attachDocumentTranslation(
+            trigger: translationTrigger,
+            onProgress: { active in
+                isTranslating = active
+                if active { error = nil }
+            },
+            onComplete: { map, target in
+                guard let key else { return }
+                do {
+                    try transcription.applyDocumentTranslations(map, targetLanguage: target, for: key)
+                    displayMode = .bilingual
+                    copiedFeedback = "已完成离线翻译（→ \(target.label)）"
+                    recorder.refreshTranscriptBadges()
+                    Task {
+                        try? await Task.sleep(for: .seconds(2.4))
+                        if copiedFeedback == "已完成离线翻译（→ \(target.label)）" { copiedFeedback = nil }
+                    }
+                } catch {
+                    self.error = "保存译文失败：\(error.localizedDescription)"
+                }
+            },
+            onError: { message in
+                self.error = message
+            }
+        )
     }
 
     // MARK: - Top Midnight-Navy Acoustic Stage
@@ -444,6 +474,20 @@ struct ExpandedPlayerView: View {
 
                 if case let .ready(document) = state {
                     HStack(spacing: 6) {
+                        translationMenu(document: document)
+
+                        if document.hasTranslations {
+                            Picker("显示模式", selection: $displayMode) {
+                                ForEach(TranscriptDisplayMode.allCases, id: \.self) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .frame(width: 118)
+                        }
+
                         HStack(spacing: 5) {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 11))
@@ -462,7 +506,7 @@ struct ExpandedPlayerView: View {
                             }
                         }
                         .padding(.horizontal, 8)
-                        .frame(width: 146, height: 26)
+                        .frame(width: 132, height: 26)
                         .background(RecorderStyle.canvasBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -573,6 +617,7 @@ struct ExpandedPlayerView: View {
             ? document.cues
             : document.cues.filter {
                 $0.text.localizedStandardContains(term)
+                    || ($0.translatedText?.localizedStandardContains(term) == true)
                     || ($0.speaker?.label.localizedStandardContains(term) == true)
             }
         let activeIndex = TranscriptDocument.activeCueIndex(in: cues, at: currentTime)
@@ -687,13 +732,24 @@ struct ExpandedPlayerView: View {
                             )
                     }
 
-                    Text(cue.text)
-                        .font(.system(size: isActive ? 14.5 : 13.5, weight: isActive ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                        .opacity(isActive ? 1.0 : (isPlaying ? 0.72 : 0.88))
-                        .lineSpacing(3.5)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(cue.displayText(for: displayMode))
+                            .font(.system(size: isActive ? 14.5 : 13.5, weight: isActive ? .semibold : .regular))
+                            .foregroundStyle(.primary)
+                            .opacity(isActive ? 1.0 : (isPlaying ? 0.72 : 0.88))
+                            .lineSpacing(3.5)
+                            .multilineTextAlignment(.leading)
+
+                        if displayMode == .bilingual, let translated = cue.translatedText, !translated.isEmpty {
+                            Text(translated)
+                                .font(.system(size: isActive ? 13 : 12.5, weight: isActive ? .medium : .regular))
+                                .foregroundStyle(RecorderStyle.modeBlue)
+                                .opacity(isActive ? 1.0 : (isPlaying ? 0.78 : 0.90))
+                                .lineSpacing(3)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     if let mark = bookmarkNear(cue: cue) {
                         HStack(spacing: 3) {
@@ -797,7 +853,77 @@ struct ExpandedPlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - AI & Export Menus
+    // MARK: - Translation, AI & Export Menus
+
+    private func translationMenu(document: TranscriptDocument) -> some View {
+        let availableTargets = TranslationLanguage.allCases.filter {
+            !$0.isSameLanguage(asSourceIdentifier: document.language)
+        }
+        return Menu {
+            if TranslationCompatibility.isFrameworkAvailableOnCurrentOS {
+                Section("本机离线翻译为…") {
+                    ForEach(availableTargets) { target in
+                        Button {
+                            triggerTranslation(document: document, target: target)
+                        } label: {
+                            if document.translatedLanguage == target.rawValue {
+                                Label(target.label, systemImage: "checkmark")
+                            } else {
+                                Text(target.label)
+                            }
+                        }
+                    }
+                }
+                if document.hasTranslations, let key {
+                    Divider()
+                    Button("清除译文", role: .destructive) {
+                        do {
+                            try transcription.clearDocumentTranslations(for: key)
+                            recorder.refreshTranscriptBadges()
+                        } catch {
+                            self.error = error.localizedDescription
+                        }
+                    }
+                }
+            } else {
+                Text("本机离线翻译需要 macOS 15.0 或更高版本")
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if isTranslating {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "translate")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                Text(isTranslating ? "翻译中" : (document.hasTranslations ? "译文" : "翻译"))
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(document.hasTranslations ? RecorderStyle.modeBlue : .secondary)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(
+                document.hasTranslations ? RecorderStyle.modeBlue.opacity(0.12) : RecorderStyle.pillBackground,
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(isTranslating)
+        .help(TranslationCompatibility.isFrameworkAvailableOnCurrentOS
+              ? "将完整文稿本机离线翻译为其他语言（支持双语对照）"
+              : "本机离线翻译需要 macOS 15.0 或更高版本")
+    }
+
+    private func triggerTranslation(document: TranscriptDocument, target: TranslationLanguage) {
+        error = nil
+        translationTrigger = DocumentTranslationTrigger(
+            sourceIdentifier: document.language,
+            target: target,
+            texts: document.cues.map(\.text)
+        )
+    }
 
     private func aiShareMenu(document: TranscriptDocument) -> some View {
         Menu {

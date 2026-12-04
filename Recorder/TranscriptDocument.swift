@@ -18,12 +18,20 @@ struct TranscriptCue: Codable, Identifiable, Equatable, Sendable {
     let end: Double
     let text: String
     let speaker: TranscriptSpeaker?
+    let translatedText: String?
 
-    init(start: Double, end: Double, text: String, speaker: TranscriptSpeaker? = nil) {
+    init(
+        start: Double,
+        end: Double,
+        text: String,
+        speaker: TranscriptSpeaker? = nil,
+        translatedText: String? = nil
+    ) {
         self.start = start
         self.end = end
         self.text = text
         self.speaker = speaker
+        self.translatedText = translatedText
     }
 
     var timestamp: String { Self.timecode(start, milliseconds: false) }
@@ -31,6 +39,19 @@ struct TranscriptCue: Codable, Identifiable, Equatable, Sendable {
     var speakerPrefixedText: String {
         guard let speaker else { return text }
         return "[\(speaker.label)] \(text)"
+    }
+
+    var bilingualSpeakerPrefixedText: String {
+        guard let translatedText, !translatedText.isEmpty else { return speakerPrefixedText }
+        return "\(speakerPrefixedText)\n\(translatedText)"
+    }
+
+    func displayText(for mode: TranscriptDisplayMode) -> String {
+        switch mode {
+        case .original: text
+        case .translated: translatedText?.isEmpty == false ? translatedText! : text
+        case .bilingual: text
+        }
     }
 
     static func timecode(_ time: Double, milliseconds: Bool = true) -> String {
@@ -44,8 +65,47 @@ struct TranscriptCue: Codable, Identifiable, Equatable, Sendable {
 struct TranscriptDocument: Codable, Sendable {
     let language: String
     let cues: [TranscriptCue]
+    let translatedLanguage: String?
+
+    init(language: String, cues: [TranscriptCue], translatedLanguage: String? = nil) {
+        self.language = language
+        self.cues = cues
+        self.translatedLanguage = translatedLanguage
+    }
 
     var hasSpeakerLabels: Bool { cues.contains { $0.speaker != nil } }
+    var hasTranslations: Bool {
+        translatedLanguage != nil && cues.contains { !($0.translatedText?.isEmpty ?? true) }
+    }
+
+    var translatedLanguageLabel: String? {
+        guard let translatedLanguage else { return nil }
+        return TranslationLanguage(rawValue: translatedLanguage)?.label ?? translatedLanguage
+    }
+
+    func applyingTranslations(_ map: [Int: String], targetLanguage: TranslationLanguage) -> TranscriptDocument {
+        let updated = cues.enumerated().map { index, cue in
+            TranscriptCue(
+                start: cue.start,
+                end: cue.end,
+                text: cue.text,
+                speaker: cue.speaker,
+                translatedText: map[index] ?? cue.translatedText
+            )
+        }
+        return TranscriptDocument(
+            language: language,
+            cues: updated,
+            translatedLanguage: targetLanguage.rawValue
+        )
+    }
+
+    func clearingTranslations() -> TranscriptDocument {
+        let cleared = cues.map { cue in
+            TranscriptCue(start: cue.start, end: cue.end, text: cue.text, speaker: cue.speaker, translatedText: nil)
+        }
+        return TranscriptDocument(language: language, cues: cleared, translatedLanguage: nil)
+    }
 
     /// Returns the cue index that best corresponds to the current playback time.
     /// Prefers the latest-starting cue actively spanning `time`, and falls back
@@ -67,13 +127,13 @@ struct TranscriptDocument: Codable, Sendable {
         return activeSpanMatch ?? latestStartedMatch
     }
 
-    var plainText: String { cues.map(\.speakerPrefixedText).joined(separator: "\n") }
+    var plainText: String { cues.map(\.bilingualSpeakerPrefixedText).joined(separator: "\n") }
 
     var subtitles: String {
         cues.enumerated().map { index, cue in
             let nextStart = index + 1 < cues.count ? cues[index + 1].start : .infinity
             let end = max(cue.start + 0.001, min(cue.end, nextStart))
-            return "\(index + 1)\n\(TranscriptCue.timecode(cue.start)) --> \(TranscriptCue.timecode(end))\n\(cue.speakerPrefixedText)"
+            return "\(index + 1)\n\(TranscriptCue.timecode(cue.start)) --> \(TranscriptCue.timecode(end))\n\(cue.bilingualSpeakerPrefixedText)"
         }.joined(separator: "\n\n") + "\n"
     }
 
@@ -85,6 +145,9 @@ struct TranscriptDocument: Codable, Sendable {
         }
         let langLabel = TranscriptLanguage(rawValue: language)?.label ?? language
         meta.append("转写语言：\(langLabel)")
+        if hasTranslations, let translatedLabel = translatedLanguageLabel {
+            meta.append("双语翻译：\(langLabel) → \(translatedLabel)")
+        }
         if hasSpeakerLabels {
             meta.append("说话人标注：自动区分「我（麦克风）/ 对方（系统声音）」")
         }
@@ -103,10 +166,16 @@ struct TranscriptDocument: Codable, Sendable {
 
         lines.append("## 完整转写")
         let body = cues.map { cue in
+            let originalLine: String
             if let speaker = cue.speaker {
-                return "[\(cue.timestamp)] **\(speaker.label)**：\(cue.text)"
+                originalLine = "[\(cue.timestamp)] **\(speaker.label)**：\(cue.text)"
+            } else {
+                originalLine = "[\(cue.timestamp)] \(cue.text)"
             }
-            return "[\(cue.timestamp)] \(cue.text)"
+            if let translated = cue.translatedText, !translated.isEmpty {
+                return "\(originalLine)\n  > \(translated)"
+            }
+            return originalLine
         }.joined(separator: "\n")
         lines.append(body)
         return lines.joined(separator: "\n\n") + "\n"

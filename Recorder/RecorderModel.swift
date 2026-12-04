@@ -291,7 +291,11 @@ final class RecorderModel {
                 !$0.note.isEmpty && $0.note.localizedStandardContains(term)
             }
             let matchedCues = (transcripts[recording.url]?.cues ?? [])
-                .filter { $0.text.localizedStandardContains(term) || ($0.speaker?.label.localizedStandardContains(term) == true) }
+                .filter {
+                    $0.text.localizedStandardContains(term)
+                        || ($0.translatedText?.localizedStandardContains(term) == true)
+                        || ($0.speaker?.label.localizedStandardContains(term) == true)
+                }
                 .prefix(2)
                 .map { TranscriptSearchHit(cue: $0) }
             guard titleHit || categoryHit || !matchedBookmarks.isEmpty || !matchedCues.isEmpty else {
@@ -1036,7 +1040,12 @@ final class RecorderModel {
                             } else {
                                 finalCues = liveSummary.cues
                             }
-                            try transcription.storeLiveTranscript(finalCues, language: liveSummary.language, for: saved)
+                            try transcription.storeLiveTranscript(
+                                finalCues,
+                                language: liveSummary.language,
+                                translatedLanguage: liveSummary.translatedLanguage,
+                                for: saved
+                            )
                         } else {
                             try transcription.transcribe(
                                 saved,
