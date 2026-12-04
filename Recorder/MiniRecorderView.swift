@@ -78,7 +78,6 @@ struct MiniRecorderView: View {
     let showSubtitleDrawer: Bool
 
     @State private var pulse = false
-    private let meterClock = Timer.publish(every: 0.06, on: .main, in: .common).autoconnect()
     private let sourceClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     private var isRecording: Bool { model.phase == .recording }
@@ -163,14 +162,28 @@ struct MiniRecorderView: View {
                     .frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
 
-                HStack(spacing: 7) {
+                HStack(spacing: 6) {
                     if model.canTogglePause {
+                        Button(action: { model.addLiveBookmark() }) {
+                            Image(systemName: "flag.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.30))
+                                .frame(width: 28, height: 28)
+                                .background(.white.opacity(0.14), in: Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 0.75))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("k", modifiers: .command)
+                        .help(model.liveBookmarks.isEmpty ? "标记重点（⌘K / ⌃⌥⌘K）" : "标记重点（已标 \(model.liveBookmarks.count) 处 · ⌘K）")
+                        .accessibilityLabel("标记重点")
+
                         Button(action: model.togglePause) {
                             Image(systemName: isPaused ? "play.fill" : "pause.fill")
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 11.5, weight: .bold))
                                 .foregroundStyle(isPaused ? Color(red: 0.08, green: 0.11, blue: 0.18) : .white)
                                 .offset(x: isPaused ? 1 : 0)
-                                .frame(width: 32, height: 32)
+                                .frame(width: 30, height: 30)
                                 .background(
                                     isPaused ? Color(red: 1, green: 0.74, blue: 0.25) : .white.opacity(0.16),
                                     in: Circle()
@@ -186,8 +199,8 @@ struct MiniRecorderView: View {
                         Button(action: model.toggleRecording) {
                             RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                                 .fill(RecorderStyle.record)
-                                .frame(width: 11.5, height: 11.5)
-                                .frame(width: 32, height: 32)
+                                .frame(width: 11, height: 11)
+                                .frame(width: 30, height: 30)
                                 .background(.white, in: Circle())
                                 .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                                 .contentShape(Circle())
@@ -235,7 +248,7 @@ struct MiniRecorderView: View {
                     .frame(height: 0.75)
 
                 if isRecording {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         if model.captureMode.includesInternal {
                             miniMeter("内录", level: model.level, quiet: model.quiet,
                                       colors: [Color(red: 0.38, green: 0.69, blue: 1), Color(red: 0.65, green: 0.85, blue: 1)])
@@ -243,6 +256,17 @@ struct MiniRecorderView: View {
                         if model.captureMode.includesMicrophone {
                             miniMeter("麦克风", level: model.microphoneLevel, quiet: model.microphoneQuiet,
                                       colors: [Color(red: 0.36, green: 0.88, blue: 0.60), Color(red: 1, green: 0.56, blue: 0.45)])
+                        }
+                        if !model.liveBookmarks.isEmpty {
+                            HStack(spacing: 3) {
+                                Image(systemName: "flag.fill")
+                                    .font(.system(size: 9))
+                                Text("\(model.liveBookmarks.count)")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.30))
+                            .fixedSize()
                         }
                     }
                     .padding(.horizontal, 13)
@@ -308,7 +332,6 @@ struct MiniRecorderView: View {
                 pulse = false
             }
         }
-        .onReceive(meterClock) { _ in model.tick() }
         .onReceive(sourceClock) { _ in
             if model.captureMode.includesInternal && model.mode == .application {
                 model.refreshSources()
@@ -410,6 +433,9 @@ private struct WindowModeConfigurator: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        guard context.coordinator.needsUpdate(targetMini: targetMini, isAlwaysOnTop: isAlwaysOnTop, miniSize: miniSize) else {
+            return
+        }
         let onWill = onWillTransition
         let onDid = onDidTransition
         DispatchQueue.main.async {
@@ -435,13 +461,19 @@ private struct WindowModeConfigurator: NSViewRepresentable {
         private var transitionID = UUID()
         private var pendingCompletion: (@MainActor (Bool) -> Void)?
 
+        private static let fullMinSize = NSSize(width: 380, height: 500)
+
+        func needsUpdate(targetMini: Bool, isAlwaysOnTop: Bool, miniSize: CGSize) -> Bool {
+            lastMini == nil || lastMini != targetMini || (targetMini && (lastAlwaysOnTop != isAlwaysOnTop || lastMiniSize != miniSize))
+        }
+
         func configureInitialIfNeeded(window: NSWindow, isMini: Bool, isAlwaysOnTop: Bool, miniSize: CGSize) {
             guard lastMini == nil else { return }
             lastMini = isMini
             lastAlwaysOnTop = isAlwaysOnTop
             lastMiniSize = miniSize
             if !isMini {
-                window.minSize = NSSize(width: 740, height: 490)
+                window.minSize = Self.fullMinSize
             }
         }
 
@@ -598,7 +630,7 @@ private struct WindowModeConfigurator: NSViewRepresentable {
                 } completionHandler: { [weak self, weak window] in
                     Task { @MainActor in
                         guard let self, let window, self.transitionID == token else { return }
-                        window.minSize = NSSize(width: 740, height: 490)
+                        window.minSize = Self.fullMinSize
                         let finish = self.pendingCompletion
                         self.pendingCompletion = nil
                         finish?(false)

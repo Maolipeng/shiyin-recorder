@@ -1,6 +1,6 @@
 import Foundation
 
-struct TranscriptCue: Codable, Identifiable, Sendable {
+struct TranscriptCue: Codable, Identifiable, Equatable, Sendable {
     var id: Double { start }
     let start: Double
     let end: Double

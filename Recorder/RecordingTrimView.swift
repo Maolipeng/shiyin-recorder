@@ -5,6 +5,7 @@ import SwiftUI
 struct RecordingTrimView: View {
     let recording: RecorderModel.Recording
     let destination: URL
+    var bookmarks: [RecordingBookmark] = []
     let didSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -50,7 +51,43 @@ struct RecordingTrimView: View {
             if duration > 0 {
                 VStack(spacing: 14) {
                     TrimWaveform(peaks: peaks, duration: duration, selection: start...end, playhead: playhead,
-                                 accent: RecorderStyle.record, seek: seek, setEdge: setEdge)
+                                 bookmarks: bookmarks, accent: RecorderStyle.record, seek: seek, setEdge: setEdge)
+
+                    if !bookmarks.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(bookmarks) { mark in
+                                    Button {
+                                        seek(min(duration, mark.time), true)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "flag.fill")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(RecorderStyle.warn)
+                                            Text(mark.timestamp)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .monospacedDigit()
+                                            if !mark.note.isEmpty {
+                                                Text(mark.note)
+                                                    .font(.system(size: 11))
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(RecorderStyle.pillBackground, in: Capsule())
+                                        .contentShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button("设为裁剪起点") { setEdge(.start, mark.time, true) }
+                                        Button("设为裁剪终点") { setEdge(.end, mark.time, true) }
+                                    }
+                                    .help("点击从 \(mark.timestamp) 试听，右键可设为起点或终点")
+                                }
+                            }
+                        }
+                    }
 
                     HStack(spacing: 14) {
                         timeField(.start, draft: $startDraft)

@@ -27,6 +27,10 @@ struct TranscriptView: View {
         recorder.previewURL == recording.url
     }
 
+    private var recordingBookmarks: [RecordingBookmark] {
+        recorder.bookmarks(for: recording)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Header + Search + Copy
@@ -85,6 +89,40 @@ struct TranscriptView: View {
                 }
             }
 
+            // Bookmark jump strip when recording has bookmarks
+            if !recordingBookmarks.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(recordingBookmarks) { mark in
+                            Button {
+                                recorder.play(recording, at: mark.time)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "flag.fill")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(RecorderStyle.warn)
+                                    Text(mark.timestamp)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .monospacedDigit()
+                                    if !mark.note.isEmpty {
+                                        Text(mark.note)
+                                            .font(.system(size: 11))
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RecorderStyle.pillBackground, in: Capsule())
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(recorder.phase != .ready)
+                            .help("跳转到重点标记 \(mark.timestamp)")
+                        }
+                    }
+                }
+            }
+
             // Content Surface
             Group {
                 switch state {
@@ -124,6 +162,28 @@ struct TranscriptView: View {
                         .font(.system(size: 11.5))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                    Menu {
+                        ForEach(RecorderModel.supportedPlaybackRates, id: \.self) { rate in
+                            Button {
+                                recorder.setPlaybackRate(rate)
+                            } label: {
+                                if abs(recorder.playbackRate - rate) < 0.01 {
+                                    Label(RecorderModel.formatPlaybackRate(rate), systemImage: "checkmark")
+                                } else {
+                                    Text(RecorderModel.formatPlaybackRate(rate))
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(recorder.playbackRateLabel)
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(RecorderStyle.pillBackground, in: Capsule())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                     Spacer()
                     Button("停止回听") { recorder.stopPreview() }
                         .font(.system(size: 11.5))
@@ -247,6 +307,22 @@ struct TranscriptView: View {
                                     .lineSpacing(3)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                                if let mark = bookmarkNear(cue: cue) {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "flag.fill")
+                                            .font(.system(size: 9))
+                                        if !mark.note.isEmpty {
+                                            Text(mark.note)
+                                                .font(.system(size: 10.5, weight: .medium))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .foregroundStyle(RecorderStyle.warn)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(RecorderStyle.warn.opacity(0.12), in: Capsule())
+                                }
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
@@ -271,6 +347,12 @@ struct TranscriptView: View {
             match = index
         }
         return match
+    }
+
+    private func bookmarkNear(cue: TranscriptCue) -> RecordingBookmark? {
+        recordingBookmarks.first { mark in
+            mark.time >= max(0, cue.start - 1.5) && mark.time <= cue.end + 1.5
+        }
     }
 
     private func pending(_ text: String) -> some View {

@@ -263,4 +263,79 @@ final class RecorderCoreTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: targetB.appendingPathComponent("会议/note.m4a").path))
         XCTAssertEqual(try String(contentsOf: targetB.appendingPathComponent("same.m4a"), encoding: .utf8), "target-version")
     }
+
+    // MARK: - Playback Rate, Bookmarks & Full-Text Transcript Search
+
+    @MainActor
+    func testPlaybackRateFormattingAndCycling() {
+        XCTAssertEqual(RecorderModel.formatPlaybackRate(0.75), "0.75x")
+        XCTAssertEqual(RecorderModel.formatPlaybackRate(1.0), "1x")
+        XCTAssertEqual(RecorderModel.formatPlaybackRate(1.25), "1.25x")
+        XCTAssertEqual(RecorderModel.formatPlaybackRate(1.5), "1.5x")
+        XCTAssertEqual(RecorderModel.formatPlaybackRate(2.0), "2x")
+
+        let model = RecorderModel()
+        XCTAssertEqual(model.playbackRate, 1.0)
+        model.cyclePlaybackRate()
+        XCTAssertEqual(model.playbackRate, 1.25)
+        model.cyclePlaybackRate()
+        XCTAssertEqual(model.playbackRate, 1.5)
+        model.cyclePlaybackRate()
+        XCTAssertEqual(model.playbackRate, 2.0)
+        model.cyclePlaybackRate()
+        XCTAssertEqual(model.playbackRate, 0.75)
+        model.cyclePlaybackRate()
+        XCTAssertEqual(model.playbackRate, 1.0)
+    }
+
+    func testBookmarkStoreSortingAndCleanup() throws {
+        let key = "bookmark-test-\(UUID().uuidString)"
+        defer { BookmarkStore.remove(key) }
+
+        XCTAssertFalse(BookmarkStore.exists(key))
+        let marks = [
+            RecordingBookmark(time: 42.0, note: "  关键预算  "),
+            RecordingBookmark(time: 10.5, note: "开场")
+        ]
+        try BookmarkStore.save(marks, for: key)
+        XCTAssertTrue(BookmarkStore.exists(key))
+
+        let loaded = BookmarkStore.load(key)
+        XCTAssertEqual(loaded.count, 2)
+        XCTAssertEqual(loaded[0].time, 10.5, accuracy: 0.001)
+        XCTAssertEqual(loaded[1].note, "关键预算")
+
+        try BookmarkStore.save([], for: key)
+        XCTAssertFalse(BookmarkStore.exists(key))
+    }
+
+    @MainActor
+    func testFullTextTranscriptAndBookmarkSearch() {
+        let url1 = URL(fileURLWithPath: "/tmp/rec1.m4a")
+        let url2 = URL(fileURLWithPath: "/tmp/rec2.m4a")
+        let rec1 = RecorderModel.Recording(url: url1, title: "产品周会", date: .now, category: nil)
+        let rec2 = RecorderModel.Recording(url: url2, title: "客户沟通", date: .now, category: nil)
+
+        let transcripts: [URL: TranscriptDocument] = [
+            url1: TranscriptDocument(language: "zh-CN", cues: [
+                TranscriptCue(start: 12, end: 18, text: "下季度预算需要重点评审"),
+                TranscriptCue(start: 45, end: 52, text: "预算上限保持不变"),
+                TranscriptCue(start: 80, end: 88, text: "第三条预算提及不超上限截断")
+            ])
+        ]
+        let bookmarks: [URL: [RecordingBookmark]] = [
+            url2: [RecordingBookmark(time: 30, note: "预算确认节点")]
+        ]
+
+        let matches = RecorderModel.searchRecordings([rec1, rec2], query: "预算", transcripts: transcripts, bookmarks: bookmarks)
+        XCTAssertEqual(matches.count, 2)
+        XCTAssertEqual(matches[0].recording.url, url1)
+        XCTAssertEqual(matches[0].transcriptHits.count, 2)
+        XCTAssertEqual(matches[0].transcriptHits.first?.cue.start, 12)
+        XCTAssertEqual(matches[1].recording.url, url2)
+        XCTAssertEqual(matches[1].bookmarkHits.count, 1)
+
+        let noMatches = RecorderModel.searchRecordings([rec1, rec2], query: "不存在的词", transcripts: transcripts, bookmarks: bookmarks)
+        XCTAssertTrue(noMatches.isEmpty)
+    }
 }

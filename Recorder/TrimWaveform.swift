@@ -13,6 +13,7 @@ struct TrimWaveform: View {
     let duration: TimeInterval
     let selection: ClosedRange<TimeInterval>
     let playhead: TimeInterval
+    var bookmarks: [RecordingBookmark] = []
     let accent: Color
     let seek: (TimeInterval, Bool) -> Void
     let setEdge: (Edge, TimeInterval, Bool) -> Void
@@ -119,6 +120,21 @@ struct TrimWaveform: View {
             outline.move(to: CGPoint(x: left, y: size.height - 1.5))
             outline.addLine(to: CGPoint(x: right, y: size.height - 1.5))
             context.stroke(outline, with: .color(accent), lineWidth: 2.5)
+
+            // Draw amber bookmark pins on the trim waveform
+            if duration > 0, !bookmarks.isEmpty {
+                let amber = Color(red: 1, green: 0.76, blue: 0.28)
+                for mark in bookmarks {
+                    let ratio = min(1, max(0, mark.time / duration))
+                    let mx = visible.minX + CGFloat(ratio) * visible.width
+                    var line = Path()
+                    line.move(to: CGPoint(x: mx, y: 6))
+                    line.addLine(to: CGPoint(x: mx, y: size.height - 6))
+                    context.stroke(line, with: .color(amber.opacity(0.85)), lineWidth: 1.5)
+                    let dot = CGRect(x: mx - 3, y: 3, width: 6, height: 6)
+                    context.fill(Path(ellipseIn: dot), with: .color(amber))
+                }
+            }
         }
     }
 

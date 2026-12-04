@@ -54,7 +54,20 @@ final class RecorderModel {
         case all, uncategorized, category(URL)
     }
 
+    struct TranscriptSearchHit: Identifiable, Equatable {
+        var id: Double { cue.start }
+        let cue: TranscriptCue
+    }
+
+    struct SearchMatch: Identifiable {
+        var id: URL { recording.id }
+        let recording: Recording
+        let transcriptHits: [TranscriptSearchHit]
+        let bookmarkHits: [RecordingBookmark]
+    }
+
     static let waveBarCount = 37
+    static let supportedPlaybackRates: [Double] = [0.75, 1.0, 1.25, 1.5, 2.0]
 
     var mode = SourceMode.system
     var playingOnly = false {
@@ -74,6 +87,9 @@ final class RecorderModel {
     private(set) var categories: [URL] = []
     private(set) var durations: [URL: TimeInterval] = [:]
     private(set) var transcriptAvailable: Set<URL> = []
+    private(set) var transcriptDocuments: [URL: TranscriptDocument] = [:]
+    private(set) var bookmarksByURL: [URL: [RecordingBookmark]] = [:]
+    private(set) var liveBookmarks: [RecordingBookmark] = []
     private(set) var defaultMicrophoneName = "系统默认输入"
     private(set) var notice: Notice?
     private(set) var elapsed: TimeInterval = 0
@@ -89,11 +105,13 @@ final class RecorderModel {
     private(set) var playbackTime: TimeInterval = 0
     private(set) var playbackDuration: TimeInterval = 0
     private(set) var playbackPeaks: [Float] = []
+    private(set) var playbackRate: Double = 1.0
 
     @ObservationIgnored private var capture: AudioCapture?
     @ObservationIgnored private var transition: Task<Void, Never>?
     @ObservationIgnored private var metadataTask: Task<Void, Never>?
     @ObservationIgnored private var waveformTask: Task<Void, Never>?
+    @ObservationIgnored private var activeTicker: Task<Void, Never>?
     @ObservationIgnored private var startedAt: ContinuousClock.Instant?
     @ObservationIgnored private var accumulatedElapsed: TimeInterval = 0
     @ObservationIgnored private var lastSignalAt: ContinuousClock.Instant?
@@ -158,6 +176,123 @@ final class RecorderModel {
         }
     }
 
+    var playbackRateLabel: String {
+        Self.formatPlaybackRate(playbackRate)
+    }
+
+    static func formatPlaybackRate(_ rate: Double) -> String {
+        let rounded = (rate * 100).rounded() / 100
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            return "\(Int(rounded))x"
+        }
+        if (rounded * 10).truncatingRemainder(dividingBy: 1) == 0 {
+            return String(format: "%.1fx", rounded)
+        }
+        return String(format: "%.2fx", rounded)
+    }
+
+    func setPlaybackRate(_ rate: Double) {
+        let clamped = min(2.0, max(0.5, rate))
+        playbackRate = clamped
+        if let player {
+            player.enableRate = true
+            player.rate = Float(clamped)
+        }
+    }
+
+    func cyclePlaybackRate() {
+        let rates = Self.supportedPlaybackRates
+        if let idx = rates.firstIndex(where: { abs($0 - playbackRate) < 0.01 }) {
+            setPlaybackRate(rates[(idx + 1) % rates.count])
+        } else {
+            setPlaybackRate(1.0)
+        }
+    }
+
+    func bookmarks(for recording: Recording) -> [RecordingBookmark] {
+        bookmarksByURL[recording.url] ?? []
+    }
+
+    func addLiveBookmark(note: String = "") {
+        guard isCapturing else { return }
+        let mark = RecordingBookmark(time: elapsed, note: note)
+        liveBookmarks.append(mark)
+        let suffix = mark.note.isEmpty ? "" : " · \(mark.note)"
+        report("已标记重点 \(mark.timestamp)\(suffix)", warning: false)
+    }
+
+    func updateLiveBookmark(_ id: UUID, note: String) {
+        guard let idx = liveBookmarks.firstIndex(where: { $0.id == id }) else { return }
+        liveBookmarks[idx].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func removeLiveBookmark(_ id: UUID) {
+        liveBookmarks.removeAll { $0.id == id }
+    }
+
+    func addBookmark(to recording: Recording, at time: TimeInterval, note: String = "") {
+        var list = bookmarksByURL[recording.url] ?? []
+        let mark = RecordingBookmark(time: time, note: note)
+        list.append(mark)
+        list.sort { $0.time < $1.time }
+        persistBookmarks(list, for: recording)
+        report("已添加重点标记 \(mark.timestamp)", warning: false)
+    }
+
+    func updateBookmark(_ id: UUID, for recording: Recording, note: String) {
+        var list = bookmarksByURL[recording.url] ?? []
+        guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        list[idx].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        persistBookmarks(list, for: recording)
+    }
+
+    func removeBookmark(_ id: UUID, for recording: Recording) {
+        var list = bookmarksByURL[recording.url] ?? []
+        list.removeAll { $0.id == id }
+        persistBookmarks(list, for: recording)
+    }
+
+    private func persistBookmarks(_ list: [RecordingBookmark], for recording: Recording) {
+        bookmarksByURL[recording.url] = list
+        do {
+            let key = try TranscriptStore.key(for: recording.url)
+            try BookmarkStore.save(list, for: key)
+        } catch {
+            report("无法保存重点标记。\(error.localizedDescription)", warning: true)
+        }
+    }
+
+    func searchMatches(query: String) -> [SearchMatch] {
+        Self.searchRecordings(visibleRecordings, query: query, transcripts: transcriptDocuments, bookmarks: bookmarksByURL)
+    }
+
+    static func searchRecordings(
+        _ recordings: [Recording],
+        query: String,
+        transcripts: [URL: TranscriptDocument],
+        bookmarks: [URL: [RecordingBookmark]]
+    ) -> [SearchMatch] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else {
+            return recordings.map { SearchMatch(recording: $0, transcriptHits: [], bookmarkHits: []) }
+        }
+        return recordings.compactMap { recording in
+            let titleHit = recording.title.localizedStandardContains(term)
+            let categoryHit = recording.category?.lastPathComponent.localizedStandardContains(term) == true
+            let matchedBookmarks = (bookmarks[recording.url] ?? []).filter {
+                !$0.note.isEmpty && $0.note.localizedStandardContains(term)
+            }
+            let matchedCues = (transcripts[recording.url]?.cues ?? [])
+                .filter { $0.text.localizedStandardContains(term) }
+                .prefix(2)
+                .map { TranscriptSearchHit(cue: $0) }
+            guard titleHit || categoryHit || !matchedBookmarks.isEmpty || !matchedCues.isEmpty else {
+                return nil
+            }
+            return SearchMatch(recording: recording, transcriptHits: matchedCues, bookmarkHits: matchedBookmarks)
+        }
+    }
+
     func hasTranscript(for recording: Recording) -> Bool {
         if transcriptAvailable.contains(recording.url) { return true }
         if let key = try? TranscriptStore.key(for: recording.url),
@@ -218,6 +353,8 @@ final class RecorderModel {
             let validURLs = Set(recordings.map(\.url))
             durations = durations.filter { validURLs.contains($0.key) }
             transcriptAvailable = transcriptAvailable.intersection(validURLs)
+            transcriptDocuments = transcriptDocuments.filter { validURLs.contains($0.key) }
+            bookmarksByURL = bookmarksByURL.filter { validURLs.contains($0.key) }
             if let previewURL, !validURLs.contains(previewURL) { stopPreview() }
             loadRecordingMetadata(for: recordings.map(\.url))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -225,6 +362,8 @@ final class RecorderModel {
             recordings = []
             durations = [:]
             transcriptAvailable = []
+            transcriptDocuments = [:]
+            bookmarksByURL = [:]
             libraryFilter = .all
             stopPreview()
         } catch {
@@ -242,6 +381,8 @@ final class RecorderModel {
         metadataTask = Task.detached(priority: .utility) { [weak self] in
             var computedDurations: [URL: TimeInterval] = [:]
             var withTranscript: Set<URL> = []
+            var loadedTranscripts: [URL: TranscriptDocument] = [:]
+            var loadedBookmarks: [URL: [RecordingBookmark]] = [:]
             for url in urls {
                 if Task.isCancelled { return }
                 if let cached = existingDurations[url] {
@@ -249,17 +390,28 @@ final class RecorderModel {
                 } else if let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 {
                     computedDurations[url] = Double(file.length) / file.processingFormat.sampleRate
                 }
-                if let key = try? TranscriptStore.key(for: url), TranscriptStore.exists(key) {
-                    withTranscript.insert(url)
+                if let key = try? TranscriptStore.key(for: url) {
+                    if let doc = TranscriptStore.load(key) {
+                        withTranscript.insert(url)
+                        loadedTranscripts[url] = doc
+                    }
+                    let marks = BookmarkStore.load(key)
+                    if !marks.isEmpty {
+                        loadedBookmarks[url] = marks
+                    }
                 }
             }
             if Task.isCancelled { return }
             let finalDurations = computedDurations
             let finalTranscripts = withTranscript
+            let finalDocs = loadedTranscripts
+            let finalBookmarks = loadedBookmarks
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.durations.merge(finalDurations) { _, latest in latest }
                 self.transcriptAvailable = finalTranscripts
+                self.transcriptDocuments = finalDocs
+                self.bookmarksByURL = finalBookmarks
             }
         }
     }
@@ -418,11 +570,34 @@ final class RecorderModel {
         loadAndPlay(recording, startAt: time)
     }
 
+    private func ensureActiveTicker() {
+        let shouldRun = isCapturing || phase == .waiting || isPlayingPreview
+        if shouldRun {
+            guard activeTicker == nil else { return }
+            activeTicker = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard let self, !Task.isCancelled else { break }
+                    self.tick()
+                    if !(self.isCapturing || self.phase == .waiting || self.isPlayingPreview) {
+                        break
+                    }
+                }
+                self?.activeTicker = nil
+            }
+        } else {
+            activeTicker?.cancel()
+            activeTicker = nil
+        }
+    }
+
     private func loadAndPlay(_ recording: Recording, startAt time: TimeInterval) {
         stopPreview()
         do {
             let audioPlayer = try AVAudioPlayer(contentsOf: recording.url)
+            audioPlayer.enableRate = true
             audioPlayer.prepareToPlay()
+            audioPlayer.rate = Float(playbackRate)
             let total = audioPlayer.duration.isFinite ? max(0, audioPlayer.duration) : 0
             let clamped = min(max(0, time), max(0, total - 0.05))
             audioPlayer.currentTime = clamped
@@ -434,6 +609,7 @@ final class RecorderModel {
             isPlayingPreview = true
             if total > 0 { durations[recording.url] = total }
             loadPlaybackWaveform(for: recording.url)
+            ensureActiveTicker()
         } catch {
             report("无法播放录音。\(error.localizedDescription)", warning: true)
             refreshRecordings()
@@ -464,8 +640,11 @@ final class RecorderModel {
                 player.currentTime = 0
                 playbackTime = 0
             }
+            player.enableRate = true
+            player.rate = Float(playbackRate)
             if player.play() {
                 isPlayingPreview = true
+                ensureActiveTicker()
             }
         }
     }
@@ -476,7 +655,12 @@ final class RecorderModel {
         player.currentTime = clamped
         playbackTime = clamped
         if autoPlay && !isPlayingPreview {
-            if player.play() { isPlayingPreview = true }
+            player.enableRate = true
+            player.rate = Float(playbackRate)
+            if player.play() {
+                isPlayingPreview = true
+                ensureActiveTicker()
+            }
         }
     }
 
@@ -492,6 +676,7 @@ final class RecorderModel {
             try FileManager.default.trashItem(at: recording.url, resultingItemURL: nil)
             if let transcriptKey {
                 TranscriptStore.remove(transcriptKey)
+                BookmarkStore.remove(transcriptKey)
                 transcription.removeCached(key: transcriptKey)
             }
             refreshRecordings()
@@ -592,6 +777,7 @@ final class RecorderModel {
             elapsed = 0
             nextSourceCheck = .now
             phase = .waiting
+            ensureActiveTicker()
             return
         }
         beginCapture(source: source)
@@ -620,6 +806,7 @@ final class RecorderModel {
         notice = nil
         elapsed = 0
         accumulatedElapsed = 0
+        liveBookmarks = []
         level = 0
         microphoneLevel = 0
         quiet = false
@@ -653,6 +840,7 @@ final class RecorderModel {
                 capture = session
                 startedAt = .now
                 phase = .recording
+                ensureActiveTicker()
                 if let feed { transcription.beginLive(feed, language: language) }
             } catch {
                 phase = .ready
@@ -665,6 +853,8 @@ final class RecorderModel {
     private func stop() {
         guard let capture else { return }
         let liveSummary = transcription.endLive()
+        let pendingBookmarks = liveBookmarks
+        liveBookmarks = []
         phase = .saving
         level = 0
         microphoneLevel = 0
@@ -676,8 +866,12 @@ final class RecorderModel {
             startedAt = nil
             accumulatedElapsed = 0
             phase = .ready
+            ensureActiveTicker()
             report(result.message, warning: result.isWarning)
             if let saved = result.savedURL {
+                if !pendingBookmarks.isEmpty, let key = try? TranscriptStore.key(for: saved) {
+                    try? BookmarkStore.save(pendingBookmarks, for: key)
+                }
                 if let liveSummary {
                     do {
                         if !liveSummary.cues.isEmpty {

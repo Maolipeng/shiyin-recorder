@@ -3,27 +3,34 @@ import Combine
 import SwiftUI
 
 struct RecorderView: View {
+    private enum CompactTab: Hashable {
+        case record, liveTranscript, library
+    }
+
     @Bindable var model: RecorderModel
     @Environment(\.scenePhase) private var scenePhase
     @State private var recordingToTrim: RecorderModel.Recording?
     @State private var recordingToTranscribe: RecorderModel.Recording?
     @State private var libraryEdit: LibraryEdit?
+    @State private var bookmarkToEdit: BookmarkEditTarget?
     @State private var search = ""
     @State private var showLiveTranscript = true
+    @State private var compactTab: CompactTab = .record
+    @State private var containerWidth: CGFloat = 880
     @State private var recordingDotPulse = false
     @FocusState private var searchFocused: Bool
 
-    private let meterClock = Timer.publish(every: 0.06, on: .main, in: .common).autoconnect()
+    private static let compactBreakpoint: CGFloat = 660
+    private var isCompactLayout: Bool { containerWidth < Self.compactBreakpoint }
+    private var isNarrowToolbar: Bool { containerWidth < 520 }
+    private var isCompactDock: Bool { (isCompactLayout ? containerWidth : max(0, containerWidth - 317)) < 470 }
+
     private let sourceClock = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     private var searchTerm: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var matches: [RecorderModel.Recording] {
-        let term = searchTerm
-        guard !term.isEmpty else { return model.visibleRecordings }
-        return model.visibleRecordings.filter {
-            $0.title.localizedStandardContains(term) || $0.category?.lastPathComponent.localizedStandardContains(term) == true
-        }
+    private var matches: [RecorderModel.SearchMatch] {
+        model.searchMatches(query: searchTerm)
     }
 
     private var isLiveBannerVisible: Bool {
@@ -32,17 +39,32 @@ struct RecorderView: View {
 
     private var canUseSpaceForPlayback: Bool {
         model.previewRecording != nil && !searchFocused &&
-        recordingToTrim == nil && recordingToTranscribe == nil && libraryEdit == nil
+        recordingToTrim == nil && recordingToTranscribe == nil && libraryEdit == nil && bookmarkToEdit == nil
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            recorderRail
-                .frame(width: 332)
-            Rectangle()
-                .fill(RecorderStyle.hairline)
-                .frame(width: 1)
-            rightWorkspace
+        GeometryReader { proxy in
+            Group {
+                if proxy.size.width < Self.compactBreakpoint {
+                    compactWorkspace
+                } else {
+                    HStack(spacing: 0) {
+                        recorderRail
+                            .frame(width: 316)
+                        Rectangle()
+                            .fill(RecorderStyle.hairline)
+                            .frame(width: 1)
+                        rightWorkspace
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onAppear { containerWidth = proxy.size.width }
+            .onChange(of: proxy.size.width) { _, newWidth in
+                containerWidth = newWidth
+            }
         }
         .background(RecorderStyle.canvasBackground)
         .navigationTitle("")
@@ -59,13 +81,23 @@ struct RecorderView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: model.toggleMiniMode) {
-                    Label("Mini 模式", systemImage: "pip.enter")
-                        .labelStyle(.titleAndIcon)
+                    if isNarrowToolbar {
+                        Label("Mini 模式", systemImage: "pip.enter")
+                            .labelStyle(.iconOnly)
+                    } else {
+                        Label("Mini 模式", systemImage: "pip.enter")
+                            .labelStyle(.titleAndIcon)
+                    }
                 }
                 .help("切换到 Mini 悬浮模式（⇧⌘M）")
                 Button(action: model.showFolder) {
-                    Label("打开文件夹", systemImage: "folder")
-                        .labelStyle(.titleAndIcon)
+                    if isNarrowToolbar {
+                        Label("打开文件夹", systemImage: "folder")
+                            .labelStyle(.iconOnly)
+                    } else {
+                        Label("打开文件夹", systemImage: "folder")
+                            .labelStyle(.titleAndIcon)
+                    }
                 }
                 .help("在 Finder 中打开「音乐 / 拾音」")
             }
@@ -73,8 +105,11 @@ struct RecorderView: View {
         .background {
             // Hidden keyboard shortcut triggers
             Group {
-                Button("") { searchFocused = true }
-                    .keyboardShortcut("f", modifiers: .command)
+                Button("") {
+                    if isCompactLayout { compactTab = .library }
+                    searchFocused = true
+                }
+                .keyboardShortcut("f", modifiers: .command)
                 if canUseSpaceForPlayback {
                     Button("") { model.togglePlaybackPause() }
                         .keyboardShortcut(.space, modifiers: [])
@@ -104,13 +139,15 @@ struct RecorderView: View {
                 }
             } else {
                 recordingDotPulse = false
+                if compactTab == .liveTranscript {
+                    compactTab = .library
+                }
             }
         }
-        .onReceive(meterClock) { _ in model.tick() }
         .onReceive(sourceClock) { _ in refreshAppsIfNeeded() }
         .sheet(item: $recordingToTrim) { recording in
             RecordingTrimView(recording: recording, destination: model.trimDestination(for: recording),
-                              didSave: model.didSaveTrim)
+                              bookmarks: model.bookmarks(for: recording), didSave: model.didSaveTrim)
         }
         .sheet(item: $recordingToTranscribe, onDismiss: {
             model.refreshTranscriptBadges()
@@ -124,6 +161,23 @@ struct RecorderView: View {
                 case let .category(recording):
                     try model.createCategory(name, moving: recording)
                     search = ""
+                }
+            }
+        }
+        .sheet(item: $bookmarkToEdit) { target in
+            BookmarkNoteSheet(target: target) { note in
+                switch target {
+                case let .live(bookmark):
+                    model.updateLiveBookmark(bookmark.id, note: note)
+                case let .saved(recording, bookmark):
+                    model.updateBookmark(bookmark.id, for: recording, note: note)
+                }
+            } onDelete: {
+                switch target {
+                case let .live(bookmark):
+                    model.removeLiveBookmark(bookmark.id)
+                case let .saved(recording, bookmark):
+                    model.removeBookmark(bookmark.id, for: recording)
                 }
             }
         }
@@ -150,6 +204,182 @@ struct RecorderView: View {
         .fixedSize()
     }
 
+    // MARK: - Responsive Single-Column Workspace (< 660pt)
+
+    private var compactWorkspace: some View {
+        VStack(spacing: 0) {
+            compactTabBar
+            Rectangle()
+                .fill(RecorderStyle.hairline)
+                .frame(height: 0.75)
+
+            switch compactTab {
+            case .record:
+                recorderRail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .liveTranscript:
+                if isLiveBannerVisible {
+                    VStack(spacing: 0) {
+                        compactStickyRecordingBar
+                        LiveTranscriptPane(model: model.transcription, showHeader: false)
+                    }
+                } else {
+                    libraryPane
+                }
+            case .library:
+                VStack(spacing: 0) {
+                    if model.isCapturing {
+                        compactStickyRecordingBar
+                    }
+                    libraryPane
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(compactTab == .record ? RecorderStyle.railBackground : RecorderStyle.canvasBackground)
+    }
+
+    private var compactTabBar: some View {
+        HStack(spacing: 3) {
+            compactTabButton(
+                title: "录制",
+                badge: nil,
+                dotColor: model.phase == .recording ? RecorderStyle.record : (model.phase == .paused ? RecorderStyle.warn : nil),
+                active: compactTab == .record
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) { compactTab = .record }
+            }
+
+            if isLiveBannerVisible {
+                compactTabButton(
+                    title: "实时字幕",
+                    badge: nil,
+                    dotColor: nil,
+                    active: compactTab == .liveTranscript
+                ) {
+                    withAnimation(.easeInOut(duration: 0.16)) { compactTab = .liveTranscript }
+                }
+            }
+
+            compactTabButton(
+                title: "资料库",
+                badge: model.recordings.isEmpty ? nil : "\(model.recordings.count)",
+                dotColor: nil,
+                active: compactTab == .library
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) { compactTab = .library }
+            }
+        }
+        .padding(3)
+        .background(RecorderStyle.segmentedTrack, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(RecorderStyle.canvasBackground)
+    }
+
+    private func compactTabButton(title: String, badge: String?, dotColor: Color?, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let dotColor {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 6.5, height: 6.5)
+                        .opacity(model.phase == .recording && recordingDotPulse ? 0.35 : 1)
+                }
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .opacity(0.68)
+                }
+            }
+            .foregroundStyle(active ? .primary : .secondary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 27)
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .fill(RecorderStyle.segmentedThumb)
+                        .shadow(color: .black.opacity(0.08), radius: 2, x: 0, y: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var compactStickyRecordingBar: some View {
+        let isRecording = model.phase == .recording
+        let isPaused = model.phase == .paused
+        return HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { compactTab = .record }
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(isPaused ? Color(red: 1, green: 0.74, blue: 0.25) : RecorderStyle.signal)
+                        .frame(width: 7, height: 7)
+                        .opacity(isRecording && recordingDotPulse ? 0.35 : 1)
+                    Text(clockText)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(.white.opacity(isPaused ? 0.72 : 1))
+                    HeroWaveformView(bars: model.waveBars, isRecording: isRecording, barCountLimit: 15)
+                        .frame(width: 58, height: 18)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("返回录制界面")
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 6) {
+                Button { model.addLiveBookmark() } label: {
+                    Image(systemName: "flag.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.30))
+                        .frame(width: 26, height: 26)
+                        .background(.white.opacity(0.14), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("标记重点（⌘K）")
+
+                Button(action: model.togglePause) {
+                    Image(systemName: isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(isPaused ? Color(red: 0.08, green: 0.11, blue: 0.18) : .white)
+                        .offset(x: isPaused ? 0.5 : 0)
+                        .frame(width: 26, height: 26)
+                        .background(isPaused ? Color(red: 1, green: 0.74, blue: 0.25) : .white.opacity(0.16), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(isPaused ? "继续录音" : "暂停录音")
+
+                Button(action: model.toggleRecording) {
+                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                        .fill(RecorderStyle.record)
+                        .frame(width: 9.5, height: 9.5)
+                        .frame(width: 26, height: 26)
+                        .background(.white, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("停止并保存（⌘R）")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 42)
+        .background(AcousticHeroBackdrop(isRecording: isRecording, cornerRadius: 11))
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+    }
+
     // MARK: - Left Studio Rail
 
     private var recorderRail: some View {
@@ -157,6 +387,9 @@ struct RecorderView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     heroMonitorCard
+                    if model.isCapturing && !model.liveBookmarks.isEmpty {
+                        liveBookmarksStrip
+                    }
                     sourceControls
                 }
                 .padding(.horizontal, 18)
@@ -515,21 +748,81 @@ struct RecorderView: View {
         .padding(.top, 2)
     }
 
+    private var liveBookmarksStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("本次重点标记（\(model.liveBookmarks.count)）", systemImage: "flag.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(RecorderStyle.warn)
+                Spacer()
+                Text("点击添加备注")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(model.liveBookmarks) { mark in
+                        Button {
+                            bookmarkToEdit = .live(mark)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(mark.timestamp)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .monospacedDigit()
+                                if !mark.note.isEmpty {
+                                    Text(mark.note)
+                                        .font(.system(size: 11))
+                                        .lineLimit(1)
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RecorderStyle.controlSurface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(RecorderStyle.hairline, lineWidth: 0.75))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
     private var transportFooter: some View {
         let isCapturing = model.isCapturing
         let isPaused = model.phase == .paused
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 if model.canTogglePause {
+                    Button {
+                        model.addLiveBookmark()
+                    } label: {
+                        Image(systemName: "flag.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(RecorderStyle.warn)
+                            .frame(width: 42, height: 42)
+                            .background {
+                                Circle()
+                                    .fill(RecorderStyle.controlSurface)
+                                    .overlay(Circle().strokeBorder(RecorderStyle.controlBorder, lineWidth: 1))
+                            }
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("k", modifiers: .command)
+                    .help("一键打重点标记（⌘K / 全局 ⌃⌥⌘K）")
+                    .accessibilityLabel("标记重点")
+
                     Button(action: model.togglePause) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: isPaused ? "play.fill" : "pause.fill")
                                 .font(.system(size: 12, weight: .bold))
                             Text(isPaused ? "继续" : "暂停")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                         }
                         .foregroundStyle(isPaused ? Color(red: 0.09, green: 0.11, blue: 0.16) : .primary)
-                        .frame(width: 98, height: 42)
+                        .frame(width: 84, height: 42)
                         .background {
                             if isPaused {
                                 Capsule().fill(Color(red: 1, green: 0.74, blue: 0.25))
@@ -690,27 +983,33 @@ struct RecorderView: View {
     }
 
     private var libraryPane: some View {
-        let recordings = matches
+        let items = matches
         return VStack(alignment: .leading, spacing: 0) {
-            libraryHeader(count: recordings.count)
+            libraryHeader(count: items.count)
             Rectangle()
                 .fill(RecorderStyle.hairline)
                 .frame(height: 0.75)
 
-            if recordings.isEmpty {
+            if items.isEmpty {
                 emptyLibrary
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(recordings) { recording in
+                        ForEach(items) { match in
+                            let recording = match.recording
                             RecordingRow(
                                 recording: recording,
                                 duration: model.durations[recording.url],
                                 hasTranscript: model.hasTranscript(for: recording),
+                                bookmarkCount: model.bookmarks(for: recording).count,
+                                searchQuery: searchTerm,
+                                transcriptHits: match.transcriptHits,
+                                bookmarkHits: match.bookmarkHits,
                                 isLoaded: model.previewURL == recording.url,
                                 isPlaying: model.previewURL == recording.url && model.isPlayingPreview,
                                 isReady: model.phase == .ready,
                                 onPlay: { model.play(recording) },
+                                onPlayAt: { time in model.play(recording, at: time) },
                                 onTranscribe: {
                                     recordingToTranscribe = recording
                                 },
@@ -720,7 +1019,7 @@ struct RecorderView: View {
                                 },
                                 menuContent: { recordingActions(recording) }
                             )
-                            if recording.id != recordings.last?.id {
+                            if match.id != items.last?.id {
                                 Rectangle()
                                     .fill(RecorderStyle.hairline)
                                     .frame(height: 0.75)
@@ -741,9 +1040,17 @@ struct RecorderView: View {
                     currentTime: model.playbackTime,
                     duration: model.playbackDuration > 0 ? model.playbackDuration : (model.durations[active.url] ?? 0),
                     peaks: model.playbackPeaks,
+                    bookmarks: model.bookmarks(for: active),
+                    playbackRate: model.playbackRate,
+                    playbackRateLabel: model.playbackRateLabel,
+                    isCompact: isCompactDock,
                     onTogglePlay: model.togglePlaybackPause,
                     onSkip: model.skipPlayback,
                     onSeek: { model.seekPlayback(to: $0) },
+                    onSetRate: model.setPlaybackRate,
+                    onAddBookmark: { model.addBookmark(to: active, at: model.playbackTime) },
+                    onEditBookmark: { mark in bookmarkToEdit = .saved(active, mark) },
+                    onRemoveBookmark: { mark in model.removeBookmark(mark.id, for: active) },
                     onOpenTranscript: { recordingToTranscribe = active },
                     onOpenTrim: {
                         model.stopPreview()
@@ -812,7 +1119,7 @@ struct RecorderView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField("搜索录音标题或分类…  ⌘F", text: $search)
+                TextField("搜索标题、分类或转写内容…  ⌘F", text: $search)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12.5))
                     .focused($searchFocused)
@@ -992,10 +1299,15 @@ private struct RecordingRow<MenuContent: View>: View {
     let recording: RecorderModel.Recording
     let duration: TimeInterval?
     let hasTranscript: Bool
+    let bookmarkCount: Int
+    let searchQuery: String
+    let transcriptHits: [RecorderModel.TranscriptSearchHit]
+    let bookmarkHits: [RecordingBookmark]
     let isLoaded: Bool
     let isPlaying: Bool
     let isReady: Bool
     let onPlay: () -> Void
+    let onPlayAt: (TimeInterval) -> Void
     let onTranscribe: () -> Void
     let onTrim: () -> Void
     @ViewBuilder let menuContent: () -> MenuContent
@@ -1003,89 +1315,74 @@ private struct RecordingRow<MenuContent: View>: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 11) {
-            Button(action: onPlay) {
-                HStack(spacing: 11) {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isPlaying ? .white : RecorderStyle.record)
-                        .offset(x: isPlaying ? 0 : 1)
-                        .frame(width: 34, height: 34)
-                        .background(isPlaying ? RecorderStyle.record : RecorderStyle.recordSoft, in: Circle())
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 11) {
+                Button(action: onPlay) {
+                    HStack(spacing: 11) {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(isPlaying ? .white : RecorderStyle.record)
+                            .offset(x: isPlaying ? 0 : 1)
+                            .frame(width: 34, height: 34)
+                            .background(isPlaying ? RecorderStyle.record : RecorderStyle.recordSoft, in: Circle())
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(recording.title)
-                            .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(recording.title)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
 
-                        HStack(spacing: 6) {
-                            if let duration, duration > 0 {
-                                Text(formatShortClock(duration))
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.primary.opacity(0.68))
-                                Text("·").foregroundStyle(.tertiary)
-                            }
-                            Text(recording.date.formatted(date: .abbreviated, time: .shortened))
-                                .layoutPriority(1)
-                            if let category = recording.category {
-                                Text("·").foregroundStyle(.tertiary)
-                                Text(category.lastPathComponent)
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 1)
-                                    .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            HStack(spacing: 5) {
+                                if let duration, duration > 0 {
+                                    Text(formatShortClock(duration))
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.primary.opacity(0.68))
+                                        .fixedSize()
+                                    Text("·").foregroundStyle(.tertiary)
+                                }
+                                Text(formatCompactDate(recording.date))
                                     .lineLimit(1)
+                                    .fixedSize()
+                                if let category = recording.category {
+                                    Text("·").foregroundStyle(.tertiary)
+                                    Text(category.lastPathComponent)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1)
+                                        .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                if bookmarkCount > 0 {
+                                    Label("\(bookmarkCount)", systemImage: "flag.fill")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(RecorderStyle.warn)
+                                        .fixedSize()
+                                        .help("包含 \(bookmarkCount) 处重点标记")
+                                }
+                                if hasTranscript {
+                                    Label("已转写", systemImage: "text.alignleft")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(RecorderStyle.ok)
+                                        .fixedSize()
+                                }
                             }
-                            if hasTranscript {
-                                Label("已转写", systemImage: "text.alignleft")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                    .foregroundStyle(RecorderStyle.ok)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 4)
-                }
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isPlaying ? "暂停回听 \(recording.title)" : "回听 \(recording.title)")
-            .disabled(!isReady)
-
-            // Hover-reveal quick actions (resting state stays serene with only ellipsis)
-            HStack(spacing: 4) {
-                if isHovered || isLoaded {
-                    if #available(macOS 26.0, *) {
-                        Button(action: onTranscribe) {
-                            Text("转写")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8)
-                                .frame(height: 25)
-                                .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!isReady)
-                    }
-                    Button(action: onTrim) {
-                        Text("裁剪")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 25)
-                            .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!isReady)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isPlaying ? "暂停回听 \(recording.title)" : "回听 \(recording.title)")
+                .disabled(!isReady)
 
+                // Trailing ellipsis always anchors row width cleanly; hover buttons float via overlay without reflowing text
                 Menu {
                     menuContent()
                 } label: {
@@ -1101,6 +1398,112 @@ private struct RecordingRow<MenuContent: View>: View {
                 .accessibilityLabel("录音操作 \(recording.title)")
                 .help("更多操作")
             }
+            .overlay(alignment: .trailing) {
+                if isHovered {
+                    HStack(spacing: 4) {
+                        if #available(macOS 26.0, *) {
+                            Button(action: onTranscribe) {
+                                Text("转写")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundStyle(.primary.opacity(0.82))
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 25)
+                                    .background(RecorderStyle.controlSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(RecorderStyle.hairline, lineWidth: 0.75))
+                                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!isReady)
+                        }
+                        Button(action: onTrim) {
+                            Text("裁剪")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.primary.opacity(0.82))
+                                .padding(.horizontal, 8)
+                                .frame(height: 25)
+                                .background(RecorderStyle.controlSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(RecorderStyle.hairline, lineWidth: 0.75))
+                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isReady)
+                    }
+                    .padding(.leading, 18)
+                    .padding(.trailing, 32)
+                    .padding(.vertical, 6)
+                    .background(
+                        LinearGradient(
+                            colors: [.clear, isLoaded ? RecorderStyle.canvasBackground.opacity(0.92) : RecorderStyle.canvasBackground],
+                            startPoint: .leading,
+                            endPoint: UnitPoint(x: 0.22, y: 0.5)
+                        )
+                    )
+                    .transition(.opacity)
+                }
+            }
+
+            // Full-text transcript & bookmark search excerpts (click any hit to jump straight to that timestamp!)
+            if !transcriptHits.isEmpty || !bookmarkHits.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(bookmarkHits.prefix(2)) { mark in
+                        Button {
+                            onPlayAt(mark.time)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "flag.fill")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(RecorderStyle.warn)
+                                Text(mark.timestamp)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(RecorderStyle.warn)
+                                Text(highlightedSnippet(mark.note, query: searchQuery))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RecorderStyle.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isReady)
+                        .help("点击从重点标记 \(mark.timestamp) 播放")
+                    }
+
+                    ForEach(transcriptHits) { hit in
+                        Button {
+                            onPlayAt(hit.cue.start)
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(formatShortClock(hit.cue.start))
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(RecorderStyle.record)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(RecorderStyle.recordSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                Text(highlightedSnippet(hit.cue.text, query: searchQuery))
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(RecorderStyle.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isReady)
+                        .help("点击从 \(formatShortClock(hit.cue.start)) 播放该句")
+                    }
+                }
+                .padding(.leading, 45)
+                .padding(.bottom, 8)
+            }
         }
         .padding(.horizontal, 10)
         .background(
@@ -1115,6 +1518,19 @@ private struct RecordingRow<MenuContent: View>: View {
         }
         .contextMenu { menuContent() }
     }
+
+    private func highlightedSnippet(_ text: String, query: String) -> AttributedString {
+        var attributed = AttributedString(text)
+        guard !query.isEmpty else { return attributed }
+        var searchStart = attributed.startIndex
+        while searchStart < attributed.endIndex,
+              let range = attributed[searchStart...].range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+            attributed[range].foregroundColor = RecorderStyle.record
+            attributed[range].font = .system(size: 11.5, weight: .semibold)
+            searchStart = range.upperBound
+        }
+        return attributed
+    }
 }
 
 // MARK: - Inline Bottom Waveform Player Dock
@@ -1125,9 +1541,17 @@ private struct InlinePlayerDock: View {
     let currentTime: TimeInterval
     let duration: TimeInterval
     let peaks: [Float]
+    let bookmarks: [RecordingBookmark]
+    let playbackRate: Double
+    let playbackRateLabel: String
+    var isCompact: Bool = false
     let onTogglePlay: () -> Void
     let onSkip: (TimeInterval) -> Void
     let onSeek: (TimeInterval) -> Void
+    let onSetRate: (Double) -> Void
+    let onAddBookmark: () -> Void
+    let onEditBookmark: (RecordingBookmark) -> Void
+    let onRemoveBookmark: (RecordingBookmark) -> Void
     let onOpenTranscript: () -> Void
     let onOpenTrim: () -> Void
     let onClose: () -> Void
@@ -1136,62 +1560,162 @@ private struct InlinePlayerDock: View {
         duration > 0 ? min(1, max(0, currentTime / duration)) : 0
     }
 
+    private var isCustomRate: Bool {
+        abs(playbackRate - 1.0) > 0.01
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Rectangle()
                 .fill(RecorderStyle.hairline)
                 .frame(height: 0.75)
 
-            HStack(spacing: 12) {
-                // Transport cluster
-                HStack(spacing: 4) {
-                    Button { onSkip(-10) } label: {
-                        Image(systemName: "gobackward.10")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                    .help("快退 10 秒")
+            VStack(spacing: 8) {
+                // Row 1: Title + compact quick controls (never squeezes the waveform)
+                HStack(spacing: 8) {
+                    Text(recording.title)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                    Button(action: onTogglePlay) {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .offset(x: isPlaying ? 0 : 1)
-                            .frame(width: 34, height: 34)
-                            .background(RecorderStyle.record, in: Circle())
-                            .shadow(color: RecorderStyle.record.opacity(0.28), radius: 5, x: 0, y: 2)
-                    }
-                    .buttonStyle(.plain)
-                    .help(isPlaying ? "暂停（空格）" : "播放（空格）")
+                    HStack(spacing: 5) {
+                        Menu {
+                            ForEach(RecorderModel.supportedPlaybackRates, id: \.self) { rate in
+                                Button {
+                                    onSetRate(rate)
+                                } label: {
+                                    if abs(playbackRate - rate) < 0.01 {
+                                        Label(RecorderModel.formatPlaybackRate(rate), systemImage: "checkmark")
+                                    } else {
+                                        Text(RecorderModel.formatPlaybackRate(rate))
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(playbackRateLabel)
+                                .font(.system(size: 11, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(isCustomRate ? RecorderStyle.record : .secondary)
+                                .padding(.horizontal, 7)
+                                .frame(height: 24)
+                                .background(
+                                    isCustomRate ? RecorderStyle.recordSoft : RecorderStyle.pillBackground,
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("调整回放倍速")
+                        .accessibilityLabel("回放倍速 \(playbackRateLabel)")
 
-                    Button { onSkip(10) } label: {
-                        Image(systemName: "goforward.10")
-                            .font(.system(size: 13, weight: .medium))
+                        Button(action: onAddBookmark) {
+                            Image(systemName: "flag.badge.ellipsis")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(RecorderStyle.warn)
+                                .frame(width: 24, height: 24)
+                                .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("在当前播放位置添加重点标记")
+                        .accessibilityLabel("添加重点标记")
+
+                        if #available(macOS 26.0, *) {
+                            Button(action: onOpenTranscript) {
+                                Group {
+                                    if isCompact {
+                                        Image(systemName: "text.bubble")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .frame(width: 24, height: 24)
+                                    } else {
+                                        Text("转写")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .padding(.horizontal, 7)
+                                            .frame(height: 24)
+                                    }
+                                }
+                                .foregroundStyle(.secondary)
+                                .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .help("查看转写")
+                        }
+
+                        Button(action: onOpenTrim) {
+                            Group {
+                                if isCompact {
+                                    Image(systemName: "scissors")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .frame(width: 24, height: 24)
+                                } else {
+                                    Text("裁剪")
+                                        .font(.system(size: 11, weight: .medium))
+                                        .padding(.horizontal, 7)
+                                        .frame(height: 24)
+                                }
+                            }
                             .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 26)
+                            .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("裁剪录音")
+
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("收起播放器")
+                        .accessibilityLabel("收起播放器")
                     }
-                    .buttonStyle(.plain)
-                    .help("快进 10 秒")
+                    .fixedSize()
                 }
 
-                // Title + Interactive Mini Waveform Scrubber
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(recording.title)
-                            .font(.system(size: 12, weight: .medium))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text("\(formatShortClock(currentTime)) / \(formatShortClock(duration))")
-                            .font(.system(size: 11))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                // Row 2: Transport + full-width interactive waveform scrubber + timecode
+                HStack(spacing: 10) {
+                    HStack(spacing: 3) {
+                        Button { onSkip(-10) } label: {
+                            Image(systemName: "gobackward.10")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .help("快退 10 秒")
+
+                        Button(action: onTogglePlay) {
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .offset(x: isPlaying ? 0 : 1)
+                                .frame(width: 30, height: 30)
+                                .background(RecorderStyle.record, in: Circle())
+                                .shadow(color: RecorderStyle.record.opacity(0.26), radius: 4, x: 0, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .help(isPlaying ? "暂停（空格）" : "播放（空格）")
+
+                        Button { onSkip(10) } label: {
+                            Image(systemName: "goforward.10")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                        }
+                        .buttonStyle(.plain)
+                        .help("快进 10 秒")
                     }
+                    .fixedSize()
 
                     GeometryReader { geo in
                         Canvas { context, size in
-                            let barCount = max(24, min(96, Int(size.width / 3.5)))
+                            let barCount = max(24, min(110, Int(size.width / 3.5)))
                             let step = size.width / CGFloat(barCount)
                             let barWidth = max(1.5, step * 0.58)
                             for index in 0..<barCount {
@@ -1210,6 +1734,19 @@ private struct InlinePlayerDock: View {
                                     with: .color(ratio <= progress ? RecorderStyle.record : RecorderStyle.waveIdle)
                                 )
                             }
+
+                            if duration > 0, !bookmarks.isEmpty {
+                                for mark in bookmarks {
+                                    let ratio = min(1, max(0, mark.time / duration))
+                                    let mx = CGFloat(ratio) * size.width
+                                    var pin = Path()
+                                    pin.move(to: CGPoint(x: mx, y: 2))
+                                    pin.addLine(to: CGPoint(x: mx, y: size.height - 1))
+                                    context.stroke(pin, with: .color(RecorderStyle.warn), lineWidth: 1.5)
+                                    let dot = CGRect(x: mx - 2.5, y: 0, width: 5, height: 5)
+                                    context.fill(Path(ellipseIn: dot), with: .color(RecorderStyle.warn))
+                                }
+                            }
                         }
                         .contentShape(Rectangle())
                         .gesture(
@@ -1221,54 +1758,58 @@ private struct InlinePlayerDock: View {
                                 }
                         )
                     }
-                    .frame(height: 22)
+                    .frame(minWidth: 60, maxWidth: .infinity)
+                    .frame(height: 24)
                     .accessibilityLabel("播放进度波形")
                     .accessibilityValue("\(formatShortClock(currentTime)) / \(formatShortClock(duration))")
+
+                    Text("\(formatShortClock(currentTime)) / \(formatShortClock(duration))")
+                        .font(.system(size: 11))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
                 }
 
-                // Direct quick buttons
-                HStack(spacing: 5) {
-                    Rectangle()
-                        .fill(RecorderStyle.hairline)
-                        .frame(width: 1, height: 22)
-                        .padding(.trailing, 3)
-
-                    if #available(macOS 26.0, *) {
-                        Button(action: onOpenTranscript) {
-                            Text("转写")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 8)
-                                .frame(height: 26)
-                                .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                                .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                // Bookmark quick-jump strip when recording has bookmarks
+                if !bookmarks.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(bookmarks) { mark in
+                                Button {
+                                    onSeek(mark.time)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "flag.fill")
+                                            .font(.system(size: 8.5))
+                                            .foregroundStyle(RecorderStyle.warn)
+                                        Text(mark.timestamp)
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .monospacedDigit()
+                                        if !mark.note.isEmpty {
+                                            Text(mark.note)
+                                                .font(.system(size: 10.5))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(RecorderStyle.pillBackground, in: Capsule())
+                                    .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("编辑备注…") { onEditBookmark(mark) }
+                                    Button("删除标记", role: .destructive) { onRemoveBookmark(mark) }
+                                }
+                                .help("点击跳转至 \(mark.timestamp)，右键可编辑备注或删除")
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
-                    Button(action: onOpenTrim) {
-                        Text("裁剪")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                            .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .help("收起播放器")
-                    .accessibilityLabel("收起播放器")
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 11)
+            .padding(.vertical, 10)
         }
         .background(RecorderStyle.dockBackground)
     }
@@ -1280,6 +1821,86 @@ func formatShortClock(_ time: TimeInterval) -> String {
         return String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     }
     return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+}
+
+func formatCompactDate(_ date: Date) -> String {
+    let calendar = Calendar.current
+    let time = date.formatted(date: .omitted, time: .shortened)
+    if calendar.isDateInToday(date) {
+        return "今天 \(time)"
+    }
+    if calendar.isDateInYesterday(date) {
+        return "昨天 \(time)"
+    }
+    if calendar.isDate(date, equalTo: .now, toGranularity: .year) {
+        let month = calendar.component(.month, from: date)
+        let day = calendar.component(.day, from: date)
+        return "\(month)月\(day)日 \(time)"
+    }
+    return date.formatted(date: .numeric, time: .omitted)
+}
+
+private enum BookmarkEditTarget: Identifiable {
+    case live(RecordingBookmark)
+    case saved(RecorderModel.Recording, RecordingBookmark)
+
+    var id: UUID { bookmark.id }
+
+    var bookmark: RecordingBookmark {
+        switch self {
+        case let .live(mark): mark
+        case let .saved(_, mark): mark
+        }
+    }
+}
+
+private struct BookmarkNoteSheet: View {
+    let target: BookmarkEditTarget
+    let onSave: (String) -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var noteFocused: Bool
+    @State private var note = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "flag.fill")
+                    .foregroundStyle(RecorderStyle.warn)
+                Text("重点标记 · \(target.bookmark.timestamp)")
+                    .font(.title3.bold())
+                    .monospacedDigit()
+            }
+            TextField("输入简短备注（如：核心结论、待办事项）", text: $note)
+                .textFieldStyle(.roundedBorder)
+                .focused($noteFocused)
+                .onSubmit(save)
+            HStack {
+                Button("删除标记", role: .destructive) {
+                    onDelete()
+                    dismiss()
+                }
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("保存", action: save)
+                    .recorderProminent()
+                    .tint(RecorderStyle.record)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 360)
+        .onAppear {
+            note = target.bookmark.note
+            noteFocused = true
+        }
+    }
+
+    private func save() {
+        onSave(note)
+        dismiss()
+    }
 }
 
 // MARK: - Library Name / Category Sheet
