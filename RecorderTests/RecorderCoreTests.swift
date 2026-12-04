@@ -338,4 +338,260 @@ final class RecorderCoreTests: XCTestCase {
         let noMatches = RecorderModel.searchRecordings([rec1, rec2], query: "不存在的词", transcripts: transcripts, bookmarks: bookmarks)
         XCTAssertTrue(noMatches.isEmpty)
     }
+
+    func testAIPayloadTemplatesAndTemporaryMarkdownFile() throws {
+        let doc = TranscriptDocument(language: "zh-CN", cues: [
+            TranscriptCue(start: 0, end: 5, text: "今天评审下季度的发布计划。"),
+            TranscriptCue(start: 65, end: 72, text: "确认在周五前完成打包。")
+        ])
+        let marks = [RecordingBookmark(time: 65, note: "发版节点")]
+
+        let md = doc.aiPayload(template: .structuredMarkdown, title: "产品周会", bookmarks: marks)
+        XCTAssertTrue(md.hasPrefix("# 产品周会"))
+        XCTAssertTrue(md.contains("## 重点标记"))
+        XCTAssertTrue(md.contains("[01:05]"))
+        XCTAssertTrue(md.contains("发版节点"))
+        XCTAssertTrue(md.contains("[00:01:05] 确认在周五前完成打包。"))
+
+        let meeting = doc.aiPayload(template: .meetingMinutes, title: "产品周会", bookmarks: marks)
+        XCTAssertTrue(meeting.contains("会议纪要"))
+        XCTAssertTrue(meeting.contains("Action Items"))
+        XCTAssertTrue(meeting.contains("# 产品周会"))
+
+        let course = doc.aiPayload(template: .courseNotes, title: "Swift 架构课", bookmarks: [])
+        XCTAssertTrue(course.contains("学习笔记"))
+        XCTAssertFalse(course.contains("## 重点标记"))
+
+        let tempURL = try XCTUnwrap(doc.writeTemporaryMarkdown(title: "产品/周会:测试", bookmarks: marks))
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        XCTAssertEqual(tempURL.pathExtension, "md")
+        let diskText = try String(contentsOf: tempURL, encoding: .utf8)
+        XCTAssertTrue(diskText.contains("确认在周五前完成打包。"))
+    }
+
+    // MARK: - External Media Import
+
+    func testMediaImportExtensionValidationAndWAVConversion() async throws {
+        XCTAssertTrue(MediaImport.isSupported(url: URL(fileURLWithPath: "/tmp/demo.mp4")))
+        XCTAssertTrue(MediaImport.isSupported(url: URL(fileURLWithPath: "/tmp/demo.MOV")))
+        XCTAssertTrue(MediaImport.isSupported(url: URL(fileURLWithPath: "/tmp/demo.mp3")))
+        XCTAssertTrue(MediaImport.isSupported(url: URL(fileURLWithPath: "/tmp/demo.wav")))
+        XCTAssertTrue(MediaImport.isSupported(url: URL(fileURLWithPath: "/tmp/demo.flac")))
+        XCTAssertFalse(MediaImport.isSupported(url: URL(fileURLWithPath: "/tmp/notes.pdf")))
+        XCTAssertFalse(MediaImport.isSupported(url: URL(fileURLWithPath: "/tmp/image.png")))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shiyin-import-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Create a real 0.5s WAV file and verify import converts it to a valid playable M4A
+        let wavURL = dir.appendingPathComponent("sample.wav")
+        let outFromWav = dir.appendingPathComponent("imported_wav.m4a")
+        guard let pcmFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 1, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: pcmFormat, frameCapacity: 22_050) else {
+            XCTFail("Failed to build WAV test buffer")
+            return
+        }
+        buffer.frameLength = 22_050
+        let ptr = buffer.floatChannelData![0]
+        for i in 0..<22_050 { ptr[i] = Float(sin(2.0 * .pi * 440.0 * Double(i) / 44_100.0)) * 0.35 }
+        do {
+            let wavFile = try AVAudioFile(forWriting: wavURL, settings: pcmFormat.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try wavFile.write(from: buffer)
+            if #available(macOS 15.0, *) { wavFile.close() }
+        }
+
+        try await MediaImport.importFile(from: wavURL, to: outFromWav)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outFromWav.path))
+        let verifiedWav = try AVAudioFile(forReading: outFromWav)
+        XCTAssertGreaterThan(verifiedWav.length, 15_000)
+
+        // Verify direct M4A lossless copy path
+        let copiedM4A = dir.appendingPathComponent("copied.m4a")
+        try await MediaImport.importFile(from: outFromWav, to: copiedM4A)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copiedM4A.path))
+    }
+
+    // MARK: - Settings, Dual-Track Mix, Stems & Speaker Attribution
+
+    @MainActor
+    func testRecordingSettingsDefaultsAndPersistence() {
+        let suiteName = "shiyin.tests.settings.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settings = RecordingSettings(defaults: defaults)
+        XCTAssertEqual(settings.systemGain, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(settings.microphoneGain, 1.0, accuracy: 0.0001)
+        XCTAssertFalse(settings.autoBalanceLoudness)
+        XCTAssertFalse(settings.saveSeparateStems)
+        XCTAssertTrue(settings.autoLabelDualTrackSpeakers, "Dual-track speaker labeling should default to enabled")
+        XCTAssertEqual(settings.defaultLanguage, .mandarin)
+
+        settings.systemGain = 1.35
+        settings.microphoneGain = 0.8
+        settings.autoBalanceLoudness = true
+        settings.saveSeparateStems = true
+        settings.autoLabelDualTrackSpeakers = false
+        settings.defaultLanguage = .english
+
+        let reloaded = RecordingSettings(defaults: defaults)
+        XCTAssertEqual(reloaded.systemGain, 1.35, accuracy: 0.0001)
+        XCTAssertEqual(reloaded.microphoneGain, 0.8, accuracy: 0.0001)
+        XCTAssertTrue(reloaded.autoBalanceLoudness)
+        XCTAssertTrue(reloaded.saveSeparateStems)
+        XCTAssertFalse(reloaded.autoLabelDualTrackSpeakers)
+        XCTAssertEqual(reloaded.defaultLanguage, .english)
+
+        reloaded.resetAll()
+        XCTAssertEqual(reloaded.systemGain, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(reloaded.microphoneGain, 1.0, accuracy: 0.0001)
+        XCTAssertFalse(reloaded.autoBalanceLoudness)
+        XCTAssertFalse(reloaded.saveSeparateStems)
+        XCTAssertTrue(reloaded.autoLabelDualTrackSpeakers)
+    }
+
+    func testAutoBalanceMultipliersAndGainMixing() {
+        // Mismatched tracks: system is 4x louder than microphone (0.20 vs 0.05) -> target 0.10
+        let gains = RecordingMix.computeAutoBalanceMultipliers(systemActiveRMS: 0.20, microphoneActiveRMS: 0.05)
+        XCTAssertLessThan(gains.system, 1.0)
+        XCTAssertGreaterThan(gains.microphone, 1.0)
+        XCTAssertEqual(gains.system * 0.20, gains.microphone * 0.05, accuracy: 0.02)
+
+        // Single-sided silence falls back to neutral 1.0 / 1.0
+        let fallback = RecordingMix.computeAutoBalanceMultipliers(systemActiveRMS: 0.20, microphoneActiveRMS: 0.0001)
+        XCTAssertEqual(fallback.system, 1.0)
+        XCTAssertEqual(fallback.microphone, 1.0)
+
+        // Custom gain mix still respects soft-knee limiter
+        let boosted = RecordingMix.mixSamples(0.6, 0.6, systemGain: 1.5, microphoneGain: 1.5)
+        XCTAssertLessThan(boosted, 1.0)
+        XCTAssertGreaterThan(boosted, 0.8)
+    }
+
+    func testSpeakerActivityProfileAttributionAndDocumentFormatting() throws {
+        // System is much louder (0.30) during 0.0–1.0s; mic is quieter (0.06) during 1.0–2.0s.
+        // Normalized attribution should accurately separate "对方" vs "我" despite the 5x loudness gap.
+        let sysRMS = Array(repeating: Float(0.30), count: 10) + Array(repeating: Float(0.001), count: 10)
+        let micRMS = Array(repeating: Float(0.001), count: 10) + Array(repeating: Float(0.06), count: 10)
+        let profile = SpeakerActivityProfile(binDuration: 0.1, systemRMS: sysRMS, microphoneRMS: micRMS)
+
+        let rawCues = [
+            TranscriptCue(start: 0.1, end: 0.9, text: "你好，听得见吗？"),
+            TranscriptCue(start: 1.1, end: 1.9, text: "听得很清楚，我们开始吧。")
+        ]
+        let attributed = profile.attribute(cues: rawCues)
+        XCTAssertEqual(attributed[0].speaker, .other)
+        XCTAssertEqual(attributed[1].speaker, .me)
+
+        let doc = TranscriptDocument(language: "zh-CN", cues: attributed)
+        XCTAssertTrue(doc.hasSpeakerLabels)
+        XCTAssertTrue(doc.plainText.contains("[对方] 你好，听得见吗？"))
+        XCTAssertTrue(doc.plainText.contains("[我] 听得很清楚，我们开始吧。"))
+        XCTAssertTrue(doc.subtitles.contains("[我] 听得很清楚，我们开始吧。"))
+
+        let md = doc.structuredMarkdown(title: "双轨访谈")
+        XCTAssertTrue(md.contains("说话人标注"))
+        XCTAssertTrue(md.contains("**对方**：你好，听得见吗？"))
+        XCTAssertTrue(md.contains("**我**：听得很清楚，我们开始吧。"))
+
+        // Backward compatibility: decoding legacy JSON without `speaker` succeeds with nil speaker
+        let legacyJSON = #"{"language":"zh-CN","cues":[{"start":0,"end":2,"text":"旧版转写"}]}"#
+        let decoded = try JSONDecoder().decode(TranscriptDocument.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.cues.count, 1)
+        XCTAssertNil(decoded.cues[0].speaker)
+    }
+
+    func testDualTrackMixGeneratesAlignedStemsAndSpeakerProfile() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shiyin-mix-stems-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sysURL = dir.appendingPathComponent("sys.wav")
+        let micURL = dir.appendingPathComponent("mic.wav")
+        let mixedURL = dir.appendingPathComponent("mixed.m4a")
+
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false),
+              let sysBuf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000),
+              let micBuf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000) else {
+            XCTFail("Failed to build mix buffers")
+            return
+        }
+        sysBuf.frameLength = 48_000
+        micBuf.frameLength = 48_000
+
+        // First 0.5s: system active; second 0.5s: microphone active
+        for i in 0..<48_000 {
+            let t = Double(i) / 48_000.0
+            let sVal: Float = i < 24_000 ? Float(sin(2.0 * .pi * 440.0 * t)) * 0.25 : 0
+            let mVal: Float = i >= 24_000 ? Float(sin(2.0 * .pi * 660.0 * t)) * 0.10 : 0
+            sysBuf.floatChannelData![0][i] = sVal
+            sysBuf.floatChannelData![1][i] = sVal
+            micBuf.floatChannelData![0][i] = mVal
+            micBuf.floatChannelData![1][i] = mVal
+        }
+        do {
+            let f1 = try AVAudioFile(forWriting: sysURL, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try f1.write(from: sysBuf)
+            let f2 = try AVAudioFile(forWriting: micURL, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try f2.write(from: micBuf)
+            if #available(macOS 15.0, *) {
+                f1.close()
+                f2.close()
+            }
+        }
+
+        var metrics = CaptureMetrics()
+        metrics.wroteAudio = true
+        metrics.receivedSignal = true
+        let sysTrack = CapturedTrack(url: sysURL, metrics: metrics, status: noErr)
+        let micTrack = CapturedTrack(url: micURL, metrics: metrics, status: noErr)
+
+        let config = MixConfiguration(
+            systemGain: 1.0,
+            microphoneGain: 1.2,
+            autoBalanceLoudness: true,
+            saveSeparateStems: true,
+            collectSpeakerProfile: true
+        )
+
+        let output = try await RecordingMix.save(system: sysTrack, microphone: micTrack, destination: mixedURL, configuration: config)
+        defer { output.stagedStems?.cleanup() }
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mixedURL.path))
+        let stems = try XCTUnwrap(output.stagedStems)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stems.systemURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stems.microphoneURL.path))
+
+        let profile = try XCTUnwrap(output.speakerProfile)
+        let attributed = profile.attribute(cues: [
+            TranscriptCue(start: 0.05, end: 0.45, text: "对方先说"),
+            TranscriptCue(start: 0.55, end: 0.95, text: "我接着说")
+        ])
+        XCTAssertEqual(attributed[0].speaker, .other)
+        XCTAssertEqual(attributed[1].speaker, .me)
+    }
+
+    func testActiveCueIndexSyncedPlaybackResolution() {
+        let cues = [
+            TranscriptCue(start: 2.0, end: 5.0, text: "第一句", speaker: .other),
+            TranscriptCue(start: 8.0, end: 12.0, text: "第二句", speaker: .me),
+            TranscriptCue(start: 10.5, end: 14.0, text: "重叠插话", speaker: .other),
+            TranscriptCue(start: 16.0, end: 20.0, text: "结尾", speaker: .me)
+        ]
+        let doc = TranscriptDocument(language: "zh-CN", cues: cues)
+
+        // Before first cue starts
+        XCTAssertNil(doc.activeCueIndex(at: 0.5))
+        // Inside first cue
+        XCTAssertEqual(doc.activeCueIndex(at: 3.2), 0)
+        // Pause gap between cue 0 and cue 1 retains cue 0 for reading continuity
+        XCTAssertEqual(doc.activeCueIndex(at: 6.5), 0)
+        // Inside cue 1 before overlap
+        XCTAssertEqual(doc.activeCueIndex(at: 9.0), 1)
+        // Overlapping region shifts focus to the newly started speaker (cue 2)
+        XCTAssertEqual(doc.activeCueIndex(at: 11.2), 2)
+        // After final cue ends stays on final cue
+        XCTAssertEqual(doc.activeCueIndex(at: 25.0), 3)
+    }
 }

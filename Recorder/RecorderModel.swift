@@ -55,7 +55,7 @@ final class RecorderModel {
     }
 
     struct TranscriptSearchHit: Identifiable, Equatable {
-        var id: Double { cue.start }
+        var id: String { cue.id }
         let cue: TranscriptCue
     }
 
@@ -87,9 +87,12 @@ final class RecorderModel {
     private(set) var categories: [URL] = []
     private(set) var durations: [URL: TimeInterval] = [:]
     private(set) var transcriptAvailable: Set<URL> = []
+    private(set) var stemsAvailable: Set<URL> = []
     private(set) var transcriptDocuments: [URL: TranscriptDocument] = [:]
     private(set) var bookmarksByURL: [URL: [RecordingBookmark]] = [:]
     private(set) var liveBookmarks: [RecordingBookmark] = []
+    private(set) var isImporting = false
+    private(set) var importStatusText = ""
     private(set) var defaultMicrophoneName = "系统默认输入"
     private(set) var notice: Notice?
     private(set) var elapsed: TimeInterval = 0
@@ -124,7 +127,12 @@ final class RecorderModel {
         AppStorage.migrateLegacyDirectoriesIfNeeded()
         return AppStorage.recordingsFolder
     }()
+    let settings = RecordingSettings()
     let transcription = TranscriptionModel()
+
+    init() {
+        transcription.language = settings.defaultLanguage
+    }
 
     var selectedSource: AudioSource? { sources.first { $0.id == selectedSourceID } }
     var selectedMicrophone: AudioInputDevice? { inputDevices.first { $0.uid == selectedMicrophoneUID } }
@@ -283,7 +291,7 @@ final class RecorderModel {
                 !$0.note.isEmpty && $0.note.localizedStandardContains(term)
             }
             let matchedCues = (transcripts[recording.url]?.cues ?? [])
-                .filter { $0.text.localizedStandardContains(term) }
+                .filter { $0.text.localizedStandardContains(term) || ($0.speaker?.label.localizedStandardContains(term) == true) }
                 .prefix(2)
                 .map { TranscriptSearchHit(cue: $0) }
             guard titleHit || categoryHit || !matchedBookmarks.isEmpty || !matchedCues.isEmpty else {
@@ -300,6 +308,49 @@ final class RecorderModel {
             return true
         }
         return false
+    }
+
+    func hasStems(for recording: Recording) -> Bool {
+        stemsAvailable.contains(recording.url)
+    }
+
+    func revealStems(for recording: Recording) {
+        guard let key = try? TranscriptStore.key(for: recording.url),
+              let stems = StemStore.load(key) else {
+            report("未找到这份录音的独立分轨文件。", warning: true)
+            return
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([stems.systemURL, stems.microphoneURL])
+    }
+
+    func exportStems(for recording: Recording) {
+        guard let key = try? TranscriptStore.key(for: recording.url),
+              let stems = StemStore.load(key) else {
+            report("未找到这份录音的独立分轨文件。", warning: true)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "导出独立分轨"
+        panel.message = "选择保存「\(recording.title)」系统内录与麦克风分轨的文件夹。"
+        panel.prompt = "导出到这里"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = recording.url.deletingLastPathComponent()
+        panel.begin { [weak self] response in
+            guard response == .OK, let destinationFolder = panel.url else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let exported = try StemStore.export(stems, title: recording.title, to: destinationFolder)
+                    NSWorkspace.shared.activateFileViewerSelecting([exported.system, exported.microphone])
+                    self.report("已导出系统内录与麦克风分轨。", warning: false)
+                } catch {
+                    self.report("导出分轨失败。\(error.localizedDescription)", warning: true)
+                }
+            }
+        }
     }
 
     func refreshMicrophoneName() {
@@ -353,6 +404,7 @@ final class RecorderModel {
             let validURLs = Set(recordings.map(\.url))
             durations = durations.filter { validURLs.contains($0.key) }
             transcriptAvailable = transcriptAvailable.intersection(validURLs)
+            stemsAvailable = stemsAvailable.intersection(validURLs)
             transcriptDocuments = transcriptDocuments.filter { validURLs.contains($0.key) }
             bookmarksByURL = bookmarksByURL.filter { validURLs.contains($0.key) }
             if let previewURL, !validURLs.contains(previewURL) { stopPreview() }
@@ -362,6 +414,7 @@ final class RecorderModel {
             recordings = []
             durations = [:]
             transcriptAvailable = []
+            stemsAvailable = []
             transcriptDocuments = [:]
             bookmarksByURL = [:]
             libraryFilter = .all
@@ -381,6 +434,7 @@ final class RecorderModel {
         metadataTask = Task.detached(priority: .utility) { [weak self] in
             var computedDurations: [URL: TimeInterval] = [:]
             var withTranscript: Set<URL> = []
+            var withStems: Set<URL> = []
             var loadedTranscripts: [URL: TranscriptDocument] = [:]
             var loadedBookmarks: [URL: [RecordingBookmark]] = [:]
             for url in urls {
@@ -395,6 +449,9 @@ final class RecorderModel {
                         withTranscript.insert(url)
                         loadedTranscripts[url] = doc
                     }
+                    if StemStore.exists(key) {
+                        withStems.insert(url)
+                    }
                     let marks = BookmarkStore.load(key)
                     if !marks.isEmpty {
                         loadedBookmarks[url] = marks
@@ -404,12 +461,14 @@ final class RecorderModel {
             if Task.isCancelled { return }
             let finalDurations = computedDurations
             let finalTranscripts = withTranscript
+            let finalStems = withStems
             let finalDocs = loadedTranscripts
             let finalBookmarks = loadedBookmarks
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.durations.merge(finalDurations) { _, latest in latest }
                 self.transcriptAvailable = finalTranscripts
+                self.stemsAvailable = finalStems
                 self.transcriptDocuments = finalDocs
                 self.bookmarksByURL = finalBookmarks
             }
@@ -552,6 +611,85 @@ final class RecorderModel {
         }
     }
 
+    func openImportPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "导入音视频文件"
+        panel.message = "选择音频或视频文件（支持 M4A / MP3 / WAV / FLAC / MP4 / MOV），将提取音轨加入资料库。"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = MediaImport.supportedContentTypes
+        panel.begin { [weak self] response in
+            guard response == .OK, !panel.urls.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                self?.importMedia(urls: panel.urls)
+            }
+        }
+    }
+
+    func importMedia(urls: [URL]) {
+        guard !isImporting else {
+            report("正在导入其他文件，请稍候。", warning: true)
+            return
+        }
+        var seen: Set<URL> = []
+        let candidates = urls
+            .map(\.standardizedFileURL)
+            .filter { MediaImport.isSupported(url: $0) && seen.insert($0).inserted }
+
+        guard !candidates.isEmpty else {
+            report("未检测到支持的音视频格式（支持 M4A / MP3 / WAV / FLAC / MP4 / MOV）。", warning: true)
+            return
+        }
+
+        let targetCategory: URL? = {
+            if case let .category(url) = libraryFilter { return url }
+            return nil
+        }()
+
+        let jobs: [(source: URL, destination: URL, title: String)] = candidates.map { source in
+            let title = source.deletingPathExtension().lastPathComponent
+            let dest = recordingURL(title: title, in: targetCategory)
+            return (source, dest, title)
+        }
+
+        isImporting = true
+        importStatusText = jobs.count == 1 ? "正在导入…" : "正在导入 0/\(jobs.count)…"
+        notice = nil
+
+        Task {
+            var importedCount = 0
+            var firstError: String?
+            for (index, job) in jobs.enumerated() {
+                importStatusText = jobs.count == 1
+                    ? "正在导入「\(job.title)」…"
+                    : "正在导入 \(index + 1)/\(jobs.count)…"
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        try await MediaImport.importFile(from: job.source, to: job.destination)
+                    }.value
+                    importedCount += 1
+                } catch {
+                    if firstError == nil { firstError = error.localizedDescription }
+                }
+            }
+            isImporting = false
+            importStatusText = ""
+            refreshRecordings()
+
+            if importedCount == jobs.count {
+                let message = importedCount == 1
+                    ? "已导入「\(jobs[0].title)」，可回听、裁剪或转写。"
+                    : "已导入 \(importedCount) 份音视频文件。"
+                report(message, warning: false)
+            } else if importedCount > 0 {
+                report("已导入 \(importedCount)/\(jobs.count) 份文件。\(firstError ?? "")", warning: true)
+            } else {
+                report("导入失败。\(firstError ?? "请确认文件未损坏且包含音轨。")", warning: true)
+            }
+        }
+    }
+
     func play(_ recording: Recording) {
         guard phase == .ready else { return }
         if previewURL == recording.url, player != nil {
@@ -677,6 +815,8 @@ final class RecorderModel {
             if let transcriptKey {
                 TranscriptStore.remove(transcriptKey)
                 BookmarkStore.remove(transcriptKey)
+                StemStore.remove(transcriptKey)
+                SpeakerProfileStore.remove(transcriptKey)
                 transcription.removeCached(key: transcriptKey)
             }
             refreshRecordings()
@@ -816,6 +956,7 @@ final class RecorderModel {
         let mode = captureMode
         let language = transcription.language
         let chosenMicrophoneUID = selectedMicrophoneUID
+        let mixConfiguration = settings.mixConfiguration
         let feed = transcription.liveEnabled ? LiveAudioFeed(system: mode.includesInternal, microphone: mode.includesMicrophone) : nil
         let sourceName = source?.name ?? "系统声音"
         let title = mode.includesInternal ? sourceName + (mode.includesMicrophone ? " + 麦克风" : "") : "麦克风"
@@ -835,7 +976,8 @@ final class RecorderModel {
                                                             withIntermediateDirectories: true)
                     return try AudioCapture.start(destination: destination, source: source,
                                                   includesInternal: mode.includesInternal, includesMicrophone: mode.includesMicrophone,
-                                                  microphoneDeviceID: microphoneDeviceID, liveFeed: feed)
+                                                  microphoneDeviceID: microphoneDeviceID, liveFeed: feed,
+                                                  mixConfiguration: mixConfiguration)
                 }.value
                 capture = session
                 startedAt = .now
@@ -869,21 +1011,46 @@ final class RecorderModel {
             ensureActiveTicker()
             report(result.message, warning: result.isWarning)
             if let saved = result.savedURL {
-                if !pendingBookmarks.isEmpty, let key = try? TranscriptStore.key(for: saved) {
-                    try? BookmarkStore.save(pendingBookmarks, for: key)
+                let fileKey = try? TranscriptStore.key(for: saved)
+                if let fileKey {
+                    if !pendingBookmarks.isEmpty {
+                        try? BookmarkStore.save(pendingBookmarks, for: fileKey)
+                    }
+                    if let stagedStems = result.stagedStems {
+                        if (try? StemStore.save(staged: stagedStems, for: fileKey)) == nil {
+                            stagedStems.cleanup()
+                        }
+                    }
+                    if let speakerProfile = result.speakerProfile {
+                        try? SpeakerProfileStore.save(speakerProfile, for: fileKey)
+                    }
+                } else {
+                    result.stagedStems?.cleanup()
                 }
                 if let liveSummary {
                     do {
                         if !liveSummary.cues.isEmpty {
-                            try transcription.storeLiveTranscript(liveSummary.cues, language: liveSummary.language, for: saved)
+                            let finalCues: [TranscriptCue]
+                            if settings.autoLabelDualTrackSpeakers, let profile = result.speakerProfile {
+                                finalCues = profile.attribute(cues: liveSummary.cues)
+                            } else {
+                                finalCues = liveSummary.cues
+                            }
+                            try transcription.storeLiveTranscript(finalCues, language: liveSummary.language, for: saved)
                         } else {
-                            try transcription.transcribe(saved, language: liveSummary.language)
+                            try transcription.transcribe(
+                                saved,
+                                language: liveSummary.language,
+                                labelDualTrackSpeakers: settings.autoLabelDualTrackSpeakers
+                            )
                         }
                     } catch {
                         report("录音已保存。\(error.localizedDescription)", warning: true)
                     }
                 }
                 refreshRecordings()
+            } else {
+                result.stagedStems?.cleanup()
             }
             transition = nil
         }

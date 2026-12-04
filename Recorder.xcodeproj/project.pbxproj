@@ -16,14 +16,19 @@
 		422611D7C53A2529111869A5 /* AudioSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B65629E370B9027073CC41 /* AudioSources.swift */; };
 		52CA5BF505A989509991587D /* NativeTranscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C827C92A6BC34306C0472557 /* NativeTranscription.swift */; };
 		584F4CC684B70F975AE47563 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C001F218AC4E4295AB675C /* TranscriptView.swift */; };
+		595A0FBD5E931FEB4BB2D713 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F6F7A7521585AF2DCDF3340 /* AppSettings.swift */; };
+		67FA57BFCDEAD046731D702F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED741D50E2B19CC4FC0A9B65 /* SettingsView.swift */; };
 		75F2AE65F40DE501F89B4A53 /* RecorderModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ECB373789DC11507093DFAF /* RecorderModel.swift */; };
 		8CE4C80DAAD41E8AE8C62B9F /* GlobalHotKeyCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD69B73C9019F695FD534128 /* GlobalHotKeyCenter.swift */; };
 		90FB52FEEBB7DC4FF1952B82 /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9AB300278019FD4ED9ADF5 /* AudioCapture.swift */; };
 		994D323414183BA2729970E0 /* TranscriptionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80058C47F2A1E76CE1F6FB24 /* TranscriptionModel.swift */; };
+		AA009352FD0CB4E43142D5AF /* DualTrackStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5D6434AB2579F940AAD743 /* DualTrackStorage.swift */; };
 		B7C630081B154FAED347AED2 /* RecorderStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8034D3014BC84AAF704731C /* RecorderStyle.swift */; };
+		C0E692F411CBD09502EC73F3 /* ExpandedPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190F0AE43F76FEEC253D7566 /* ExpandedPlayerView.swift */; };
 		C5A18C08A32753DF04E1D899 /* RecordingTrimView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB685EED653D8CC1E1437F3 /* RecordingTrimView.swift */; };
 		C893A2FD497FC95B79FE7E3E /* TranscriptDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E006552D94EDA5BCC358E1 /* TranscriptDocument.swift */; };
 		CA7CBCFAD2928422C71EB8AE /* TrimWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9DBE83A5CB04C74815459B /* TrimWaveform.swift */; };
+		E37DDB5CFA69C36F78BD9498 /* MediaImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 022F974AD6E1BB34FE95D158 /* MediaImport.swift */; };
 		EC4933D2B90ACE3C7608DEAB /* MiniRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776BF9B83B2B50388DF041F9 /* MiniRecorderView.swift */; };
 		FC6F4473CA6CFA96D0735BFA /* RecorderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B813EFF7A9EB0730386395 /* RecorderApp.swift */; };
 /* End PBXBuildFile section */
@@ -39,9 +44,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		022F974AD6E1BB34FE95D158 /* MediaImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaImport.swift; sourceTree = "<group>"; };
 		0A9AB300278019FD4ED9ADF5 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
 		15B65629E370B9027073CC41 /* AudioSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSources.swift; sourceTree = "<group>"; };
+		190F0AE43F76FEEC253D7566 /* ExpandedPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpandedPlayerView.swift; sourceTree = "<group>"; };
 		1E9DBE83A5CB04C74815459B /* TrimWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrimWaveform.swift; sourceTree = "<group>"; };
+		1F6F7A7521585AF2DCDF3340 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		38E006552D94EDA5BCC358E1 /* TranscriptDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptDocument.swift; sourceTree = "<group>"; };
 		44ED2190E1584897D8AFF886 /* RecordingMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingMix.swift; sourceTree = "<group>"; };
 		45C001F218AC4E4295AB675C /* TranscriptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptView.swift; sourceTree = "<group>"; };
@@ -59,7 +67,9 @@
 		DC26D882EA34E4D53B962131 /* RecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderView.swift; sourceTree = "<group>"; };
 		E198C3CAE095A97FBBB1C7B1 /* Recorder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Recorder.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E8034D3014BC84AAF704731C /* RecorderStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderStyle.swift; sourceTree = "<group>"; };
+		ED741D50E2B19CC4FC0A9B65 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		F2F23D8235FFDC8177E5796F /* RecorderCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderCoreTests.swift; sourceTree = "<group>"; };
+		FE5D6434AB2579F940AAD743 /* DualTrackStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualTrackStorage.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -92,12 +102,16 @@
 		FD3144A9E4362C041FF48149 /* Recorder */ = {
 			isa = PBXGroup;
 			children = (
+				1F6F7A7521585AF2DCDF3340 /* AppSettings.swift */,
 				78BF706AACE9FD6507A62595 /* Assets.xcassets */,
 				0A9AB300278019FD4ED9ADF5 /* AudioCapture.swift */,
 				15B65629E370B9027073CC41 /* AudioSources.swift */,
 				9E989EC10E0DDBBD71663CA7 /* Bookmarks.swift */,
+				FE5D6434AB2579F940AAD743 /* DualTrackStorage.swift */,
+				190F0AE43F76FEEC253D7566 /* ExpandedPlayerView.swift */,
 				BD69B73C9019F695FD534128 /* GlobalHotKeyCenter.swift */,
 				C1836105B30BA6449F7CAAEF /* LiveAudioFeed.swift */,
+				022F974AD6E1BB34FE95D158 /* MediaImport.swift */,
 				776BF9B83B2B50388DF041F9 /* MiniRecorderView.swift */,
 				C827C92A6BC34306C0472557 /* NativeTranscription.swift */,
 				91B813EFF7A9EB0730386395 /* RecorderApp.swift */,
@@ -106,6 +120,7 @@
 				DC26D882EA34E4D53B962131 /* RecorderView.swift */,
 				44ED2190E1584897D8AFF886 /* RecordingMix.swift */,
 				9FB685EED653D8CC1E1437F3 /* RecordingTrimView.swift */,
+				ED741D50E2B19CC4FC0A9B65 /* SettingsView.swift */,
 				38E006552D94EDA5BCC358E1 /* TranscriptDocument.swift */,
 				80058C47F2A1E76CE1F6FB24 /* TranscriptionModel.swift */,
 				45C001F218AC4E4295AB675C /* TranscriptView.swift */,
@@ -206,11 +221,15 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				595A0FBD5E931FEB4BB2D713 /* AppSettings.swift in Sources */,
 				90FB52FEEBB7DC4FF1952B82 /* AudioCapture.swift in Sources */,
 				422611D7C53A2529111869A5 /* AudioSources.swift in Sources */,
 				32541526433318578567FB6A /* Bookmarks.swift in Sources */,
+				AA009352FD0CB4E43142D5AF /* DualTrackStorage.swift in Sources */,
+				C0E692F411CBD09502EC73F3 /* ExpandedPlayerView.swift in Sources */,
 				8CE4C80DAAD41E8AE8C62B9F /* GlobalHotKeyCenter.swift in Sources */,
 				1BF421C431C3A5243CF5F4D9 /* LiveAudioFeed.swift in Sources */,
+				E37DDB5CFA69C36F78BD9498 /* MediaImport.swift in Sources */,
 				EC4933D2B90ACE3C7608DEAB /* MiniRecorderView.swift in Sources */,
 				52CA5BF505A989509991587D /* NativeTranscription.swift in Sources */,
 				FC6F4473CA6CFA96D0735BFA /* RecorderApp.swift in Sources */,
@@ -219,6 +238,7 @@
 				299842397035133ED231C3DA /* RecorderView.swift in Sources */,
 				3B26E5D5BED7351503C2F7E3 /* RecordingMix.swift in Sources */,
 				C5A18C08A32753DF04E1D899 /* RecordingTrimView.swift in Sources */,
+				67FA57BFCDEAD046731D702F /* SettingsView.swift in Sources */,
 				C893A2FD497FC95B79FE7E3E /* TranscriptDocument.swift in Sources */,
 				584F4CC684B70F975AE47563 /* TranscriptView.swift in Sources */,
 				994D323414183BA2729970E0 /* TranscriptionModel.swift in Sources */,

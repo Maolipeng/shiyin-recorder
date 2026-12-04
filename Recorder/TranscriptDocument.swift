@@ -1,12 +1,37 @@
 import Foundation
 
+enum TranscriptSpeaker: String, Codable, Equatable, Sendable {
+    case me
+    case other
+
+    var label: String {
+        switch self {
+        case .me: "我"
+        case .other: "对方"
+        }
+    }
+}
+
 struct TranscriptCue: Codable, Identifiable, Equatable, Sendable {
-    var id: Double { start }
+    var id: String { "\(start)-\(end)-\(speaker?.rawValue ?? "")" }
     let start: Double
     let end: Double
     let text: String
+    let speaker: TranscriptSpeaker?
+
+    init(start: Double, end: Double, text: String, speaker: TranscriptSpeaker? = nil) {
+        self.start = start
+        self.end = end
+        self.text = text
+        self.speaker = speaker
+    }
 
     var timestamp: String { Self.timecode(start, milliseconds: false) }
+
+    var speakerPrefixedText: String {
+        guard let speaker else { return text }
+        return "[\(speaker.label)] \(text)"
+    }
 
     static func timecode(_ time: Double, milliseconds: Bool = true) -> String {
         let value = max(0, Int((time * 1000).rounded()))
@@ -20,14 +45,142 @@ struct TranscriptDocument: Codable, Sendable {
     let language: String
     let cues: [TranscriptCue]
 
-    var plainText: String { cues.map(\.text).joined(separator: "\n") }
+    var hasSpeakerLabels: Bool { cues.contains { $0.speaker != nil } }
+
+    /// Returns the cue index that best corresponds to the current playback time.
+    /// Prefers the latest-starting cue actively spanning `time`, and falls back
+    /// to the most recently started cue during natural speech pauses.
+    func activeCueIndex(at time: TimeInterval) -> Int? {
+        Self.activeCueIndex(in: cues, at: time)
+    }
+
+    static func activeCueIndex(in cues: [TranscriptCue], at time: TimeInterval) -> Int? {
+        guard !cues.isEmpty, time.isFinite else { return nil }
+        var activeSpanMatch: Int?
+        var latestStartedMatch: Int?
+        for (index, cue) in cues.enumerated() where time >= cue.start {
+            latestStartedMatch = index
+            if time <= cue.end {
+                activeSpanMatch = index
+            }
+        }
+        return activeSpanMatch ?? latestStartedMatch
+    }
+
+    var plainText: String { cues.map(\.speakerPrefixedText).joined(separator: "\n") }
 
     var subtitles: String {
         cues.enumerated().map { index, cue in
             let nextStart = index + 1 < cues.count ? cues[index + 1].start : .infinity
             let end = max(cue.start + 0.001, min(cue.end, nextStart))
-            return "\(index + 1)\n\(TranscriptCue.timecode(cue.start)) --> \(TranscriptCue.timecode(end))\n\(cue.text)"
+            return "\(index + 1)\n\(TranscriptCue.timecode(cue.start)) --> \(TranscriptCue.timecode(end))\n\(cue.speakerPrefixedText)"
         }.joined(separator: "\n\n") + "\n"
+    }
+
+    func structuredMarkdown(title: String, date: Date? = nil, bookmarks: [RecordingBookmark] = []) -> String {
+        var lines: [String] = ["# \(title)"]
+        var meta: [String] = []
+        if let date {
+            meta.append("录制时间：\(date.formatted(date: .abbreviated, time: .shortened))")
+        }
+        let langLabel = TranscriptLanguage(rawValue: language)?.label ?? language
+        meta.append("转写语言：\(langLabel)")
+        if hasSpeakerLabels {
+            meta.append("说话人标注：自动区分「我（麦克风）/ 对方（系统声音）」")
+        }
+        if !bookmarks.isEmpty {
+            meta.append("重点标记：\(bookmarks.count) 处")
+        }
+        lines.append(meta.map { "- \($0)" }.joined(separator: "\n"))
+
+        if !bookmarks.isEmpty {
+            lines.append("## 重点标记")
+            let markLines = bookmarks.sorted { $0.time < $1.time }.map { mark in
+                mark.note.isEmpty ? "- `[\(mark.timestamp)]`" : "- `[\(mark.timestamp)]` \(mark.note)"
+            }
+            lines.append(markLines.joined(separator: "\n"))
+        }
+
+        lines.append("## 完整转写")
+        let body = cues.map { cue in
+            if let speaker = cue.speaker {
+                return "[\(cue.timestamp)] **\(speaker.label)**：\(cue.text)"
+            }
+            return "[\(cue.timestamp)] \(cue.text)"
+        }.joined(separator: "\n")
+        lines.append(body)
+        return lines.joined(separator: "\n\n") + "\n"
+    }
+
+    func aiPayload(template: AIPromptTemplate, title: String, date: Date? = nil, bookmarks: [RecordingBookmark] = []) -> String {
+        let markdown = structuredMarkdown(title: title, date: date, bookmarks: bookmarks)
+        guard let instruction = template.instruction else { return markdown }
+        return "\(instruction)\n\n---\n\n\(markdown)"
+    }
+
+    func writeTemporaryMarkdown(title: String, date: Date? = nil, bookmarks: [RecordingBookmark] = []) -> URL? {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shiyin-ai-share", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let cleanTitle = title
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = cleanTitle.isEmpty ? "转写文稿" : String(cleanTitle.prefix(60))
+        let url = directory.appendingPathComponent("\(baseName).md")
+        let content = structuredMarkdown(title: title, date: date, bookmarks: bookmarks)
+        do {
+            try Data(content.utf8).write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+}
+
+enum AIPromptTemplate: String, CaseIterable, Sendable {
+    case structuredMarkdown
+    case meetingMinutes
+    case courseNotes
+
+    var title: String {
+        switch self {
+        case .structuredMarkdown: "结构化 Markdown（纯文稿，适配已有上下文）"
+        case .meetingMinutes: "「会议纪要」提示词"
+        case .courseNotes: "「课程 / 培训笔记」提示词"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .structuredMarkdown: "结构化 Markdown"
+        case .meetingMinutes: "会议纪要提示词"
+        case .courseNotes: "课程笔记提示词"
+        }
+    }
+
+    var instruction: String? {
+        switch self {
+        case .structuredMarkdown:
+            return nil
+        case .meetingMinutes:
+            return """
+            请根据以下录音转写文稿（含重点标记与时间码），帮我整理一份清晰、可直接分享的中文会议纪要：
+            1. 会议主题与一句话总结
+            2. 核心结论与关键决策（尽量标注原录音时间码）
+            3. 待确认事项 / 分歧点（如有）
+            4. 行动项（Action Items：明确事项、负责人、时间节点）
+            如有「重点标记」部分，请重点覆盖对应时间点附近的讨论。
+            """
+        case .courseNotes:
+            return """
+            请根据以下课程/培训录音转写文稿（含重点标记与时间码），帮我整理一份结构化的中文学习笔记：
+            1. 课程主旨与知识大纲
+            2. 核心概念与方法论拆解（尽量标注原录音时间码，方便回听）
+            3. 重点标记回顾与金句摘录
+            4. 3–5 道自测复盘问题
+            """
+        }
     }
 }
 

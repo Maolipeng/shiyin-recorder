@@ -199,6 +199,22 @@ struct CaptureResult: Sendable {
     let savedURL: URL?
     let message: String
     let isWarning: Bool
+    let stagedStems: StagedStems?
+    let speakerProfile: SpeakerActivityProfile?
+
+    init(
+        savedURL: URL?,
+        message: String,
+        isWarning: Bool,
+        stagedStems: StagedStems? = nil,
+        speakerProfile: SpeakerActivityProfile? = nil
+    ) {
+        self.savedURL = savedURL
+        self.message = message
+        self.isWarning = isWarning
+        self.stagedStems = stagedStems
+        self.speakerProfile = speakerProfile
+    }
 }
 
 // The model serializes the session lifecycle. Only CaptureWriter is used by the audio callback.
@@ -206,6 +222,7 @@ final class AudioCapture: @unchecked Sendable {
     private let destination: URL
     private let temporaryFile: URL
     private let includesInternal: Bool
+    private let mixConfiguration: MixConfiguration
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
@@ -214,16 +231,18 @@ final class AudioCapture: @unchecked Sendable {
     private var started = false
     private var microphone: MicrophoneCapture?
 
-    private init(destination: URL, includesInternal: Bool) {
+    private init(destination: URL, includesInternal: Bool, mixConfiguration: MixConfiguration) {
         self.destination = destination
         self.includesInternal = includesInternal
+        self.mixConfiguration = mixConfiguration
         temporaryFile = destination.deletingLastPathComponent()
             .appendingPathComponent(".\(destination.deletingPathExtension().lastPathComponent).partial.m4a")
     }
 
     static func start(destination: URL, source: AudioSource?, includesInternal: Bool, includesMicrophone: Bool,
-                      microphoneDeviceID: AudioDeviceID? = nil, liveFeed: LiveAudioFeed?) throws -> AudioCapture {
-        let capture = AudioCapture(destination: destination, includesInternal: includesInternal)
+                      microphoneDeviceID: AudioDeviceID? = nil, liveFeed: LiveAudioFeed?,
+                      mixConfiguration: MixConfiguration = .standard) throws -> AudioCapture {
+        let capture = AudioCapture(destination: destination, includesInternal: includesInternal, mixConfiguration: mixConfiguration)
         do {
             if includesMicrophone {
                 capture.microphone = try MicrophoneCapture(
@@ -312,9 +331,15 @@ final class AudioCapture: @unchecked Sendable {
         guard let first = available.first else {
             return CaptureResult(savedURL: nil, message: "没有可保存的音频。请检查输入设备和录音权限。", isWarning: true)
         }
+        var mixOutput: MixOutput?
         do {
             if available.count == 2 {
-                try await RecordingMix.save(system: system, microphone: microphone, destination: destination)
+                mixOutput = try await RecordingMix.save(
+                    system: system,
+                    microphone: microphone,
+                    destination: destination,
+                    configuration: mixConfiguration
+                )
                 for (track, _) in available { try? FileManager.default.removeItem(at: track.url) }
             } else {
                 try FileManager.default.moveItem(at: first.0.url, to: destination)
@@ -333,22 +358,25 @@ final class AudioCapture: @unchecked Sendable {
                 ? "混音保存失败，临时音轨仍在录音文件夹中。"
                 : "混音未完成，已保留可用的单独音轨。", isWarning: true)
         }
+        let stems = mixOutput?.stagedStems
+        let profile = mixOutput?.speakerProfile
         if available.count == 1 {
             return CaptureResult(savedURL: destination, message: "只收到\(first.1)音轨，已保存这一路录音。", isWarning: true)
         }
         if microphone.metrics.deviceDisconnected {
-            return CaptureResult(savedURL: destination, message: "麦克风设备中途断开，已保存录制完成的混音。", isWarning: true)
+            return CaptureResult(savedURL: destination, message: "麦克风设备中途断开，已保存录制完成的混音。", isWarning: true, stagedStems: stems, speakerProfile: profile)
         }
         if tracks.contains(where: { $0.0.metrics.writeError != noErr }) {
-            return CaptureResult(savedURL: destination, message: "部分写入中断，已保存可用的录音。", isWarning: true)
+            return CaptureResult(savedURL: destination, message: "部分写入中断，已保存可用的录音。", isWarning: true, stagedStems: stems, speakerProfile: profile)
         }
         if !microphone.metrics.receivedSignal {
-            return CaptureResult(savedURL: destination, message: "已保存。麦克风没有检测到可听见的声音。", isWarning: true)
+            return CaptureResult(savedURL: destination, message: "已保存。麦克风没有检测到可听见的声音。", isWarning: true, stagedStems: stems, speakerProfile: profile)
         }
         if !system.metrics.receivedSignal {
-            return CaptureResult(savedURL: destination, message: "已保存。内录没有检测到可听见的声音。", isWarning: true)
+            return CaptureResult(savedURL: destination, message: "已保存。内录没有检测到可听见的声音。", isWarning: true, stagedStems: stems, speakerProfile: profile)
         }
-        return CaptureResult(savedURL: destination, message: "已保存内录与麦克风混音。", isWarning: false)
+        let stemSuffix = stems != nil ? "（已保留独立分轨）" : ""
+        return CaptureResult(savedURL: destination, message: "已保存内录与麦克风混音\(stemSuffix)。", isWarning: false, stagedStems: stems, speakerProfile: profile)
     }
 
     private func configure(source: AudioSource?, liveTrack: LiveAudioTrack?) throws {

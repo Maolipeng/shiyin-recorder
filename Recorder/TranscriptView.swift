@@ -10,7 +10,7 @@ struct TranscriptView: View {
     @State private var key: String?
     @State private var language = TranscriptLanguage.mandarin
     @State private var searchQuery = ""
-    @State private var copied = false
+    @State private var copiedFeedback: String?
     @State private var error: String?
 
     private var model: TranscriptionModel { recorder.transcription }
@@ -72,19 +72,45 @@ struct TranscriptView: View {
                         )
 
                         Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(document.plainText, forType: .string)
-                            copied = true
-                            Task {
-                                try? await Task.sleep(for: .seconds(1.6))
-                                copied = false
-                            }
+                            copyText(document.plainText, feedback: "已复制全文")
                         } label: {
-                            Label(copied ? "已复制" : "复制全文", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            Label(copiedFeedback == "已复制全文" ? "已复制" : "复制全文",
+                                  systemImage: copiedFeedback == "已复制全文" ? "checkmark" : "doc.on.doc")
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+
+                        HStack(spacing: 4) {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 11, weight: .medium))
+                            Text("拖给 AI")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 24)
+                        .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(RecorderStyle.hairline, lineWidth: 0.75)
+                        )
+                        .onDrag {
+                            guard let fileURL = document.writeTemporaryMarkdown(
+                                title: recording.title,
+                                date: recording.date,
+                                bookmarks: recordingBookmarks
+                            ) else {
+                                return NSItemProvider(object: document.structuredMarkdown(
+                                    title: recording.title,
+                                    date: recording.date,
+                                    bookmarks: recordingBookmarks
+                                ) as NSString)
+                            }
+                            return NSItemProvider(contentsOf: fileURL) ?? NSItemProvider(object: fileURL as NSURL)
+                        }
+                        .help("按住拖动此 .md 文稿文件到 ChatGPT / Gemini / Claude 窗口作为附件")
+                        .accessibilityLabel("拖拽 Markdown 文稿给 AI")
                     }
                 }
             }
@@ -195,6 +221,12 @@ struct TranscriptView: View {
                 .background(RecorderStyle.rowSelected, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
 
+            if let copiedFeedback {
+                Label(copiedFeedback, systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(RecorderStyle.ok)
+            }
+
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.caption)
@@ -235,8 +267,62 @@ struct TranscriptView: View {
                 Spacer()
 
                 if case let .ready(document) = state {
+                    Menu("发给 AI", systemImage: "sparkles") {
+                        Section("复制到剪贴板") {
+                            ForEach(AIPromptTemplate.allCases, id: \.self) { template in
+                                Button(template.title) {
+                                    let payload = document.aiPayload(
+                                        template: template,
+                                        title: recording.title,
+                                        date: recording.date,
+                                        bookmarks: recordingBookmarks
+                                    )
+                                    copyText(payload, feedback: "已复制\(template.shortLabel)，切到 AI 对话直接 ⌘V")
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        Menu("复制结构化 Markdown 并打开…") {
+                            ForEach(AITarget.allCases, id: \.self) { target in
+                                Button(target.name) {
+                                    sendToAI(document: document, template: .structuredMarkdown, target: target)
+                                }
+                            }
+                        }
+
+                        Menu("复制「会议纪要」提示词并打开…") {
+                            ForEach(AITarget.allCases, id: \.self) { target in
+                                Button(target.name) {
+                                    sendToAI(document: document, template: .meetingMinutes, target: target)
+                                }
+                            }
+                        }
+
+                        Menu("复制「课程笔记」提示词并打开…") {
+                            ForEach(AITarget.allCases, id: \.self) { target in
+                                Button(target.name) {
+                                    sendToAI(document: document, template: .courseNotes, target: target)
+                                }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                    .help("将带重点标记与时间码的文稿复制或直接发给 ChatGPT / Gemini / Claude 等 AI")
+
                     Menu("导出", systemImage: "square.and.arrow.up") {
-                        Button("文本（TXT）") { export(document.plainText, ext: "txt") }
+                        Button("Markdown（MD · 含时间码与标记）") {
+                            export(
+                                document.structuredMarkdown(
+                                    title: recording.title,
+                                    date: recording.date,
+                                    bookmarks: recordingBookmarks
+                                ),
+                                ext: "md"
+                            )
+                        }
+                        Button("纯文本（TXT）") { export(document.plainText, ext: "txt") }
                         Button("字幕（SRT）") { export(document.subtitles, ext: "srt") }
                     }
                     .fixedSize()
@@ -268,72 +354,96 @@ struct TranscriptView: View {
         let term = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let cues = term.isEmpty
             ? document.cues
-            : document.cues.filter { $0.text.localizedStandardContains(term) }
+            : document.cues.filter {
+                $0.text.localizedStandardContains(term)
+                    || ($0.speaker?.label.localizedStandardContains(term) == true)
+            }
         let activeIndex = activeCueIndex(in: cues)
 
         return Group {
             if cues.isEmpty {
                 messageBox("没有匹配「\(term)」的文稿段落。", symbol: "magnifyingglass")
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(cues.enumerated()), id: \.offset) { index, cue in
-                            let isActive = index == activeIndex
-                            HStack(alignment: .firstTextBaseline, spacing: 11) {
-                                Button {
-                                    recorder.play(recording, at: cue.start)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        if isActive && recorder.isPlayingPreview {
-                                            Image(systemName: "speaker.wave.2.fill")
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(cues.enumerated()), id: \.offset) { index, cue in
+                                let isActive = index == activeIndex
+                                HStack(alignment: .firstTextBaseline, spacing: 11) {
+                                    Button {
+                                        recorder.play(recording, at: cue.start)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            if isActive && recorder.isPlayingPreview {
+                                                Image(systemName: "speaker.wave.2.fill")
+                                                    .font(.system(size: 9))
+                                            }
+                                            Text(cue.timestamp)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .monospacedDigit()
+                                        }
+                                        .foregroundStyle(isActive ? .white : RecorderStyle.record)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(isActive ? RecorderStyle.record : RecorderStyle.recordSoft,
+                                                    in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("跳转到 \(cue.timestamp) 试听")
+                                    .disabled(recorder.phase != .ready)
+
+                                    if let speaker = cue.speaker {
+                                        Text(speaker.label)
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(speaker == .me ? RecorderStyle.modeBlue : Color.purple)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(
+                                                (speaker == .me ? RecorderStyle.modeBlue : Color.purple).opacity(0.12),
+                                                in: Capsule()
+                                            )
+                                    }
+
+                                    Text(cue.text)
+                                        .font(.system(size: 13))
+                                        .lineSpacing(3)
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    if let mark = bookmarkNear(cue: cue) {
+                                        HStack(spacing: 3) {
+                                            Image(systemName: "flag.fill")
                                                 .font(.system(size: 9))
+                                            if !mark.note.isEmpty {
+                                                Text(mark.note)
+                                                    .font(.system(size: 10.5, weight: .medium))
+                                                    .lineLimit(1)
+                                            }
                                         }
-                                        Text(cue.timestamp)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .monospacedDigit()
+                                        .foregroundStyle(RecorderStyle.warn)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(RecorderStyle.warn.opacity(0.12), in: Capsule())
                                     }
-                                    .foregroundStyle(isActive ? .white : RecorderStyle.record)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(isActive ? RecorderStyle.record : RecorderStyle.recordSoft,
-                                                in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
-                                .help("跳转到 \(cue.timestamp) 试听")
-                                .disabled(recorder.phase != .ready)
-
-                                Text(cue.text)
-                                    .font(.system(size: 13))
-                                    .lineSpacing(3)
-                                    .textSelection(.enabled)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                                if let mark = bookmarkNear(cue: cue) {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "flag.fill")
-                                            .font(.system(size: 9))
-                                        if !mark.note.isEmpty {
-                                            Text(mark.note)
-                                                .font(.system(size: 10.5, weight: .medium))
-                                                .lineLimit(1)
-                                        }
-                                    }
-                                    .foregroundStyle(RecorderStyle.warn)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(RecorderStyle.warn.opacity(0.12), in: Capsule())
-                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isActive ? RecorderStyle.rowSelected : .clear)
+                                )
+                                .id(index)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(isActive ? RecorderStyle.rowSelected : .clear)
-                            )
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .onChange(of: activeIndex) { _, newIndex in
+                        guard let newIndex, recorder.isPlayingPreview, term.isEmpty else { return }
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            proxy.scrollTo(newIndex, anchor: .center)
                         }
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -341,12 +451,7 @@ struct TranscriptView: View {
 
     private func activeCueIndex(in cues: [TranscriptCue]) -> Int? {
         guard isCurrentRecordingLoaded else { return nil }
-        let now = recorder.playbackTime
-        var match: Int?
-        for (index, cue) in cues.enumerated() where now >= cue.start {
-            match = index
-        }
-        return match
+        return TranscriptDocument.activeCueIndex(in: cues, at: recorder.playbackTime)
     }
 
     private func bookmarkNear(cue: TranscriptCue) -> RecordingBookmark? {
@@ -371,10 +476,38 @@ struct TranscriptView: View {
         .padding(18)
     }
 
+    private func copyText(_ text: String, feedback: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copiedFeedback = feedback
+        Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            if copiedFeedback == feedback { copiedFeedback = nil }
+        }
+    }
+
+    private func sendToAI(document: TranscriptDocument, template: AIPromptTemplate, target: AITarget) {
+        let payload = document.aiPayload(
+            template: template,
+            title: recording.title,
+            date: recording.date,
+            bookmarks: recordingBookmarks
+        )
+        copyText(payload, feedback: "已复制并打开 \(target.name)，直接 ⌘V 粘贴即可")
+        target.open()
+    }
+
     private func begin() {
         error = nil
-        do { try model.transcribe(recording.url, language: language) }
-        catch { self.error = error.localizedDescription }
+        do {
+            try model.transcribe(
+                recording.url,
+                language: language,
+                labelDualTrackSpeakers: recorder.settings.autoLabelDualTrackSpeakers
+            )
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func export(_ text: String, ext: String) {
@@ -389,6 +522,48 @@ struct TranscriptView: View {
             do { try Data(text.utf8).write(to: url, options: .atomic) }
             catch { self.error = "无法导出。\(error.localizedDescription)" }
         }
+    }
+}
+
+enum AITarget: CaseIterable {
+    case chatgpt, gemini, claude, deepseek, kimi
+
+    var name: String {
+        switch self {
+        case .chatgpt: "ChatGPT"
+        case .gemini: "Gemini"
+        case .claude: "Claude"
+        case .deepseek: "DeepSeek"
+        case .kimi: "Kimi"
+        }
+    }
+
+    private var desktopBundleID: String? {
+        switch self {
+        case .chatgpt: "com.openai.chat"
+        case .claude: "com.anthropic.claudefordesktop"
+        case .gemini, .deepseek, .kimi: nil
+        }
+    }
+
+    private var webURL: URL {
+        switch self {
+        case .chatgpt: URL(string: "https://chatgpt.com")!
+        case .gemini: URL(string: "https://gemini.google.com/app")!
+        case .claude: URL(string: "https://claude.ai/new")!
+        case .deepseek: URL(string: "https://chat.deepseek.com")!
+        case .kimi: URL(string: "https://kimi.moonshot.cn")!
+        }
+    }
+
+    @MainActor
+    func open() {
+        if let bundleID = desktopBundleID,
+           let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+            return
+        }
+        NSWorkspace.shared.open(webURL)
     }
 }
 

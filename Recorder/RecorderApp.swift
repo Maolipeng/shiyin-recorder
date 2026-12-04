@@ -96,6 +96,10 @@ struct RecorderApp: App {
             MenuBarStatusLabel(model: delegate.model)
         }
         .menuBarExtraStyle(.menu)
+
+        Settings {
+            SettingsView(model: delegate.model)
+        }
     }
 }
 
@@ -126,6 +130,7 @@ private struct MenuBarControlsView: View {
     let delegate: RecorderDelegate
     let model: RecorderModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         Group {
@@ -164,6 +169,12 @@ private struct MenuBarControlsView: View {
             Button("打开录音文件夹") {
                 model.showFolder()
             }
+
+            Button("设置…") {
+                NSApp.activate(ignoringOtherApps: true)
+                openSettings()
+            }
+            .keyboardShortcut(",", modifiers: .command)
 
             Divider()
 

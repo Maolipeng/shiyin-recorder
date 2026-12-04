@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RecorderView: View {
     private enum CompactTab: Hashable {
@@ -9,6 +10,7 @@ struct RecorderView: View {
 
     @Bindable var model: RecorderModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openSettings) private var openSettings
     @State private var recordingToTrim: RecorderModel.Recording?
     @State private var recordingToTranscribe: RecorderModel.Recording?
     @State private var libraryEdit: LibraryEdit?
@@ -17,6 +19,8 @@ struct RecorderView: View {
     @State private var showLiveTranscript = true
     @State private var compactTab: CompactTab = .record
     @State private var containerWidth: CGFloat = 880
+    @State private var isDropTargeted = false
+    @State private var isPlayerExpanded = false
     @State private var recordingDotPulse = false
     @FocusState private var searchFocused: Bool
 
@@ -67,6 +71,35 @@ struct RecorderView: View {
             }
         }
         .background(RecorderStyle.canvasBackground)
+        .overlay {
+            if isPlayerExpanded, let active = model.previewRecording {
+                ExpandedPlayerView(
+                    recording: active,
+                    recorder: model,
+                    onOpenTrim: {
+                        model.stopPreview()
+                        isPlayerExpanded = false
+                        recordingToTrim = active
+                    },
+                    onEditBookmark: { mark in bookmarkToEdit = .saved(active, mark) },
+                    onRemoveBookmark: { mark in model.removeBookmark(mark.id, for: active) },
+                    onCollapse: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                            isPlayerExpanded = false
+                        }
+                        model.refreshTranscriptBadges()
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if isDropTargeted {
+                dropImportOverlay
+                    .transition(.opacity)
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.88), value: isPlayerExpanded)
+        .animation(.easeOut(duration: 0.14), value: isDropTargeted)
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
         .navigationTitle("")
         .toolbar {
             if #available(macOS 26.0, *) {
@@ -100,6 +133,14 @@ struct RecorderView: View {
                     }
                 }
                 .help("在 Finder 中打开「音乐 / 拾音」")
+                Button {
+                    NSApp.activate(ignoringOtherApps: true)
+                    openSettings()
+                } label: {
+                    Label("设置", systemImage: "gearshape")
+                        .labelStyle(.iconOnly)
+                }
+                .help("偏好设置（⌘,）")
             }
         }
         .background {
@@ -110,6 +151,11 @@ struct RecorderView: View {
                     searchFocused = true
                 }
                 .keyboardShortcut("f", modifiers: .command)
+                Button("") {
+                    if isCompactLayout { compactTab = .library }
+                    model.openImportPanel()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
                 if canUseSpaceForPlayback {
                     Button("") { model.togglePlaybackPause() }
                         .keyboardShortcut(.space, modifiers: [])
@@ -132,6 +178,9 @@ struct RecorderView: View {
         .onChange(of: model.captureMode) { _, _ in refreshAppsIfNeeded() }
         .onChange(of: model.mode) { _, _ in refreshAppsIfNeeded() }
         .onChange(of: model.phase) { _, newPhase in
+            if newPhase != .ready && isPlayerExpanded {
+                isPlayerExpanded = false
+            }
             if newPhase == .recording {
                 showLiveTranscript = true
                 withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) {
@@ -142,6 +191,16 @@ struct RecorderView: View {
                 if compactTab == .liveTranscript {
                     compactTab = .library
                 }
+            }
+        }
+        .onChange(of: model.previewURL) { _, url in
+            if url == nil && isPlayerExpanded {
+                isPlayerExpanded = false
+            }
+        }
+        .onChange(of: model.isMiniMode) { _, mini in
+            if mini && isPlayerExpanded {
+                isPlayerExpanded = false
             }
         }
         .onReceive(sourceClock) { _ in refreshAppsIfNeeded() }
@@ -1001,6 +1060,7 @@ struct RecorderView: View {
                                 recording: recording,
                                 duration: model.durations[recording.url],
                                 hasTranscript: model.hasTranscript(for: recording),
+                                hasStems: model.hasStems(for: recording),
                                 bookmarkCount: model.bookmarks(for: recording).count,
                                 searchQuery: searchTerm,
                                 transcriptHits: match.transcriptHits,
@@ -1056,7 +1116,15 @@ struct RecorderView: View {
                         model.stopPreview()
                         recordingToTrim = active
                     },
-                    onClose: model.stopPreview
+                    onExpand: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                            isPlayerExpanded = true
+                        }
+                    },
+                    onClose: {
+                        isPlayerExpanded = false
+                        model.stopPreview()
+                    }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -1076,6 +1144,18 @@ struct RecorderView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Spacer()
+                if model.isImporting {
+                    HStack(spacing: 5) {
+                        ProgressView().controlSize(.mini)
+                        Text(model.importStatusText.isEmpty ? "正在导入…" : model.importStatusText)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(RecorderStyle.pillBackground, in: Capsule())
+                }
                 if model.transcription.pendingCount > 0 {
                     HStack(spacing: 5) {
                         ProgressView().controlSize(.mini)
@@ -1098,6 +1178,19 @@ struct RecorderView: View {
                     .background(RecorderStyle.pillBackground, in: Capsule())
                     .accessibilityLabel("正在处理 \(model.transcription.pendingCount) 项转写")
                 }
+                Button(action: model.openImportPanel) {
+                    Image(systemName: "tray.and.arrow.up")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 28)
+                        .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("导入外部音视频文件（⇧⌘I）")
+                .accessibilityLabel("导入外部音视频文件")
+                .disabled(model.isImporting)
+
                 Button {
                     libraryEdit = .category(nil)
                 } label: {
@@ -1106,6 +1199,7 @@ struct RecorderView: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 28)
                         .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .help("新建分类")
@@ -1197,9 +1291,14 @@ struct RecorderView: View {
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.secondary)
             if searchTerm.isEmpty && model.libraryFilter == .all {
-                Text("点击左侧「开始录音」或按 ⌘R 开始录制")
+                Text("点击左侧「开始录音」或直接拖入外部音视频文件")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
+                Button("导入音视频文件…", action: model.openImportPanel)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                    .disabled(model.isImporting)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1207,6 +1306,15 @@ struct RecorderView: View {
 
     @ViewBuilder
     private func recordingActions(_ recording: RecorderModel.Recording) -> some View {
+        Button("大屏声文同步播放", systemImage: "arrow.up.left.and.arrow.down.right") {
+            if model.previewURL != recording.url {
+                model.play(recording)
+            }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                isPlayerExpanded = true
+            }
+        }
+        .disabled(model.phase != .ready)
         if #available(macOS 26.0, *) {
             Button("转写…", systemImage: "text.bubble") {
                 recordingToTranscribe = recording
@@ -1229,11 +1337,91 @@ struct RecorderView: View {
         }
         .disabled(model.phase != .ready)
         Divider()
+        if model.hasStems(for: recording) {
+            Button("导出独立分轨…", systemImage: "slider.horizontal.2.square.on.square") {
+                model.exportStems(for: recording)
+            }
+            Button("在 Finder 中显示分轨", systemImage: "waveform.path.ecg.rectangle") {
+                model.revealStems(for: recording)
+            }
+            Divider()
+        }
         Button("在 Finder 中显示", systemImage: "arrow.up.forward.app") {
             NSWorkspace.shared.activateFileViewerSelecting([recording.url])
         }
         Button("移到废纸篓", systemImage: "trash", role: .destructive) { model.trash(recording) }
             .disabled(model.phase != .ready)
+    }
+
+    // MARK: - Drag & Drop Import
+
+    private var dropImportOverlay: some View {
+        let targetHint: String = {
+            if case let .category(url) = model.libraryFilter {
+                return "将提取音轨并导入到分类「\(url.lastPathComponent)」"
+            }
+            return "支持 M4A / MP3 / WAV / FLAC / MP4 / MOV"
+        }()
+        return ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+            VStack(spacing: 10) {
+                Image(systemName: "tray.and.arrow.up")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(RecorderStyle.modeBlue)
+                Text("松开导入音视频文件")
+                    .font(.system(size: 16, weight: .semibold))
+                Text(targetHint)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(RecorderStyle.modeBlue, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+                    .padding(14)
+            )
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        let matching = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !matching.isEmpty else { return false }
+        let model = self.model
+        let switchToLibrary = isCompactLayout
+        Task {
+            var urls: [URL] = []
+            for provider in matching {
+                if let url = await loadDroppedFileURL(from: provider) {
+                    urls.append(url)
+                }
+            }
+            guard !urls.isEmpty else { return }
+            await MainActor.run {
+                if switchToLibrary { compactTab = .library }
+                model.importMedia(urls: urls)
+            }
+        }
+        return true
+    }
+
+    private func loadDroppedFileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let data = item as? Data,
+                   let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    continuation.resume(returning: url)
+                } else if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else if let nsurl = item as? NSURL, let url = nsurl as URL? {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
     }
 
     // MARK: - Helpers
@@ -1299,6 +1487,7 @@ private struct RecordingRow<MenuContent: View>: View {
     let recording: RecorderModel.Recording
     let duration: TimeInterval?
     let hasTranscript: Bool
+    let hasStems: Bool
     let bookmarkCount: Int
     let searchQuery: String
     let transcriptHits: [RecorderModel.TranscriptSearchHit]
@@ -1368,6 +1557,13 @@ private struct RecordingRow<MenuContent: View>: View {
                                         .font(.system(size: 10.5, weight: .medium))
                                         .foregroundStyle(RecorderStyle.ok)
                                         .fixedSize()
+                                }
+                                if hasStems {
+                                    Label("分轨", systemImage: "waveform.path")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(RecorderStyle.modeBlue)
+                                        .fixedSize()
+                                        .help("已保留系统内录与麦克风独立分轨，右键可导出")
                                 }
                             }
                             .font(.system(size: 11.5))
@@ -1485,6 +1681,11 @@ private struct RecordingRow<MenuContent: View>: View {
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
                                     .background(RecorderStyle.recordSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                if let speaker = hit.cue.speaker {
+                                    Text(speaker.label)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(speaker == .me ? RecorderStyle.modeBlue : Color.purple)
+                                }
                                 Text(highlightedSnippet(hit.cue.text, query: searchQuery))
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
@@ -1554,6 +1755,7 @@ private struct InlinePlayerDock: View {
     let onRemoveBookmark: (RecordingBookmark) -> Void
     let onOpenTranscript: () -> Void
     let onOpenTrim: () -> Void
+    let onExpand: () -> Void
     let onClose: () -> Void
 
     private var progress: Double {
@@ -1571,13 +1773,24 @@ private struct InlinePlayerDock: View {
                 .frame(height: 0.75)
 
             VStack(spacing: 8) {
-                // Row 1: Title + compact quick controls (never squeezes the waveform)
+                // Row 1: Title (clickable to expand) + compact quick controls (never squeezes the waveform)
                 HStack(spacing: 8) {
-                    Text(recording.title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    Button(action: onExpand) {
+                        HStack(spacing: 5) {
+                            Text(recording.title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("点击展开大屏播放器与声文同步")
 
                     HStack(spacing: 5) {
                         Menu {
@@ -1663,6 +1876,18 @@ private struct InlinePlayerDock: View {
                         }
                         .buttonStyle(.plain)
                         .help("裁剪录音")
+
+                        Button(action: onExpand) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 24, height: 24)
+                                .background(RecorderStyle.pillBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .help("放大播放器并声文同步查看转写")
+                        .accessibilityLabel("放大播放器")
 
                         Button(action: onClose) {
                             Image(systemName: "xmark")

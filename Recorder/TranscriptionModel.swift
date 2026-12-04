@@ -35,7 +35,7 @@ final class TranscriptionModel {
     @ObservationIgnored private var recordingLanguage: TranscriptLanguage?
     @ObservationIgnored private var fileTask: Task<Void, Never>?
     @ObservationIgnored private var activeFileKey: String?
-    @ObservationIgnored private var queued: [(key: String, url: URL, language: TranscriptLanguage)] = []
+    @ObservationIgnored private var queued: [(key: String, url: URL, language: TranscriptLanguage, labelDualTrackSpeakers: Bool)] = []
 
     func beginLive(_ feed: LiveAudioFeed, language: TranscriptLanguage) {
         guard #available(macOS 26.0, *) else { return }
@@ -98,7 +98,7 @@ final class TranscriptionModel {
         documents.removeValue(forKey: key)
     }
 
-    func transcribe(_ audio: URL, language: TranscriptLanguage) throws {
+    func transcribe(_ audio: URL, language: TranscriptLanguage, labelDualTrackSpeakers: Bool = true) throws {
         guard #available(macOS 26.0, *) else { throw RecordingError("本机转写需要 macOS 26 或更高版本。") }
         let key = try TranscriptStore.key(for: audio)
         switch documents[key] {
@@ -106,7 +106,7 @@ final class TranscriptionModel {
         default: break
         }
         documents[key] = .preparing
-        queued.append((key, audio, language))
+        queued.append((key, audio, language, labelDualTrackSpeakers))
         startFileTask()
     }
 
@@ -149,9 +149,24 @@ final class TranscriptionModel {
         activeFileKey = job.key
         fileTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let document = try await NativeTranscription.run(input: .file(job.url), language: job.language) { [weak self] in
-                    await self?.markFileReady(job.key)
-                } update: { _ in }
+                let document: TranscriptDocument
+                if job.labelDualTrackSpeakers, let stems = StemStore.load(job.key) {
+                    document = try await Self.transcribeDualTrackStems(
+                        stems: stems,
+                        language: job.language
+                    ) { [weak self] in
+                        await self?.markFileReady(job.key)
+                    }
+                } else {
+                    let raw = try await NativeTranscription.run(input: .file(job.url), language: job.language) { [weak self] in
+                        await self?.markFileReady(job.key)
+                    } update: { _ in }
+                    if job.labelDualTrackSpeakers, let profile = SpeakerProfileStore.load(job.key) {
+                        document = TranscriptDocument(language: raw.language, cues: profile.attribute(cues: raw.cues))
+                    } else {
+                        document = raw
+                    }
+                }
                 try Task.checkCancellation()
                 guard !document.cues.isEmpty else { throw RecordingError("没有识别到可转写的语音。请确认音量和语言。") }
                 try TranscriptStore.save(document, for: job.key)
@@ -166,6 +181,54 @@ final class TranscriptionModel {
                 }
             }
         }
+    }
+
+    @available(macOS 26.0, *)
+    private static func transcribeDualTrackStems(
+        stems: RecordingStems,
+        language: TranscriptLanguage,
+        ready: @escaping @Sendable () async -> Void
+    ) async throws -> TranscriptDocument {
+        var mergedCues: [TranscriptCue] = []
+        var firstError: Error?
+
+        do {
+            let sysDoc = try await NativeTranscription.run(input: .file(stems.systemURL), language: language) {
+                await ready()
+            } update: { _ in }
+            mergedCues.append(contentsOf: sysDoc.cues.map {
+                TranscriptCue(start: $0.start, end: $0.end, text: $0.text, speaker: .other)
+            })
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            firstError = error
+        }
+
+        try Task.checkCancellation()
+
+        do {
+            let micDoc = try await NativeTranscription.run(input: .file(stems.microphoneURL), language: language) {
+                await ready()
+            } update: { _ in }
+            mergedCues.append(contentsOf: micDoc.cues.map {
+                TranscriptCue(start: $0.start, end: $0.end, text: $0.text, speaker: .me)
+            })
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if mergedCues.isEmpty { throw firstError ?? error }
+        }
+
+        if mergedCues.isEmpty, let firstError {
+            throw firstError
+        }
+
+        let sorted = mergedCues.sorted { lhs, rhs in
+            if abs(lhs.start - rhs.start) > 0.001 { return lhs.start < rhs.start }
+            return lhs.end < rhs.end
+        }
+        return TranscriptDocument(language: language.rawValue, cues: sorted)
     }
 
     private func markFileReady(_ key: String) {
