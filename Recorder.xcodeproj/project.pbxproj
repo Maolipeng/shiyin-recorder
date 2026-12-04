@@ -1,0 +1,464 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 54;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		12485D49572E7082D7DE4DB3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 78BF706AACE9FD6507A62595 /* Assets.xcassets */; };
+		1BF421C431C3A5243CF5F4D9 /* LiveAudioFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1836105B30BA6449F7CAAEF /* LiveAudioFeed.swift */; };
+		299842397035133ED231C3DA /* RecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC26D882EA34E4D53B962131 /* RecorderView.swift */; };
+		3B26E5D5BED7351503C2F7E3 /* RecordingMix.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44ED2190E1584897D8AFF886 /* RecordingMix.swift */; };
+		40876755B9CD534011824825 /* RecorderCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2F23D8235FFDC8177E5796F /* RecorderCoreTests.swift */; };
+		422611D7C53A2529111869A5 /* AudioSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B65629E370B9027073CC41 /* AudioSources.swift */; };
+		52CA5BF505A989509991587D /* NativeTranscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C827C92A6BC34306C0472557 /* NativeTranscription.swift */; };
+		584F4CC684B70F975AE47563 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C001F218AC4E4295AB675C /* TranscriptView.swift */; };
+		75F2AE65F40DE501F89B4A53 /* RecorderModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ECB373789DC11507093DFAF /* RecorderModel.swift */; };
+		90FB52FEEBB7DC4FF1952B82 /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9AB300278019FD4ED9ADF5 /* AudioCapture.swift */; };
+		994D323414183BA2729970E0 /* TranscriptionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80058C47F2A1E76CE1F6FB24 /* TranscriptionModel.swift */; };
+		B7C630081B154FAED347AED2 /* RecorderStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8034D3014BC84AAF704731C /* RecorderStyle.swift */; };
+		C5A18C08A32753DF04E1D899 /* RecordingTrimView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FB685EED653D8CC1E1437F3 /* RecordingTrimView.swift */; };
+		C893A2FD497FC95B79FE7E3E /* TranscriptDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38E006552D94EDA5BCC358E1 /* TranscriptDocument.swift */; };
+		CA7CBCFAD2928422C71EB8AE /* TrimWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9DBE83A5CB04C74815459B /* TrimWaveform.swift */; };
+		EC4933D2B90ACE3C7608DEAB /* MiniRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 776BF9B83B2B50388DF041F9 /* MiniRecorderView.swift */; };
+		FC6F4473CA6CFA96D0735BFA /* RecorderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B813EFF7A9EB0730386395 /* RecorderApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		AE8E2FE96CDA7BD0EC0E9063 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 0A0CE171AC5E092A15594BE4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 47DDEF6E8826A43CEB926026;
+			remoteInfo = Recorder;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0A9AB300278019FD4ED9ADF5 /* AudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCapture.swift; sourceTree = "<group>"; };
+		15B65629E370B9027073CC41 /* AudioSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSources.swift; sourceTree = "<group>"; };
+		1E9DBE83A5CB04C74815459B /* TrimWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrimWaveform.swift; sourceTree = "<group>"; };
+		38E006552D94EDA5BCC358E1 /* TranscriptDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptDocument.swift; sourceTree = "<group>"; };
+		44ED2190E1584897D8AFF886 /* RecordingMix.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingMix.swift; sourceTree = "<group>"; };
+		45C001F218AC4E4295AB675C /* TranscriptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptView.swift; sourceTree = "<group>"; };
+		6ECB373789DC11507093DFAF /* RecorderModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderModel.swift; sourceTree = "<group>"; };
+		776BF9B83B2B50388DF041F9 /* MiniRecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniRecorderView.swift; sourceTree = "<group>"; };
+		78BF706AACE9FD6507A62595 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		80058C47F2A1E76CE1F6FB24 /* TranscriptionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionModel.swift; sourceTree = "<group>"; };
+		8F7C892AB4CB04EF3917C2B4 /* RecorderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RecorderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		91B813EFF7A9EB0730386395 /* RecorderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderApp.swift; sourceTree = "<group>"; };
+		9FB685EED653D8CC1E1437F3 /* RecordingTrimView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingTrimView.swift; sourceTree = "<group>"; };
+		C1836105B30BA6449F7CAAEF /* LiveAudioFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioFeed.swift; sourceTree = "<group>"; };
+		C827C92A6BC34306C0472557 /* NativeTranscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTranscription.swift; sourceTree = "<group>"; };
+		DC26D882EA34E4D53B962131 /* RecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderView.swift; sourceTree = "<group>"; };
+		E198C3CAE095A97FBBB1C7B1 /* Recorder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Recorder.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E8034D3014BC84AAF704731C /* RecorderStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderStyle.swift; sourceTree = "<group>"; };
+		F2F23D8235FFDC8177E5796F /* RecorderCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderCoreTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1BB18CB6A8EB247476338388 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				E198C3CAE095A97FBBB1C7B1 /* Recorder.app */,
+				8F7C892AB4CB04EF3917C2B4 /* RecorderTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		B83D9A4B5CE5CDB0352BE90B = {
+			isa = PBXGroup;
+			children = (
+				FD3144A9E4362C041FF48149 /* Recorder */,
+				F6B17BA13357F37729C906F7 /* RecorderTests */,
+				1BB18CB6A8EB247476338388 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F6B17BA13357F37729C906F7 /* RecorderTests */ = {
+			isa = PBXGroup;
+			children = (
+				F2F23D8235FFDC8177E5796F /* RecorderCoreTests.swift */,
+			);
+			path = RecorderTests;
+			sourceTree = "<group>";
+		};
+		FD3144A9E4362C041FF48149 /* Recorder */ = {
+			isa = PBXGroup;
+			children = (
+				78BF706AACE9FD6507A62595 /* Assets.xcassets */,
+				0A9AB300278019FD4ED9ADF5 /* AudioCapture.swift */,
+				15B65629E370B9027073CC41 /* AudioSources.swift */,
+				C1836105B30BA6449F7CAAEF /* LiveAudioFeed.swift */,
+				776BF9B83B2B50388DF041F9 /* MiniRecorderView.swift */,
+				C827C92A6BC34306C0472557 /* NativeTranscription.swift */,
+				91B813EFF7A9EB0730386395 /* RecorderApp.swift */,
+				6ECB373789DC11507093DFAF /* RecorderModel.swift */,
+				E8034D3014BC84AAF704731C /* RecorderStyle.swift */,
+				DC26D882EA34E4D53B962131 /* RecorderView.swift */,
+				44ED2190E1584897D8AFF886 /* RecordingMix.swift */,
+				9FB685EED653D8CC1E1437F3 /* RecordingTrimView.swift */,
+				38E006552D94EDA5BCC358E1 /* TranscriptDocument.swift */,
+				80058C47F2A1E76CE1F6FB24 /* TranscriptionModel.swift */,
+				45C001F218AC4E4295AB675C /* TranscriptView.swift */,
+				1E9DBE83A5CB04C74815459B /* TrimWaveform.swift */,
+			);
+			path = Recorder;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		47DDEF6E8826A43CEB926026 /* Recorder */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3E1A4418A130D7607EC6C2AE /* Build configuration list for PBXNativeTarget "Recorder" */;
+			buildPhases = (
+				7CE1C16FDD3ABA4031C744E6 /* Sources */,
+				5EFC55EAC51212CD670FE768 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Recorder;
+			packageProductDependencies = (
+			);
+			productName = Recorder;
+			productReference = E198C3CAE095A97FBBB1C7B1 /* Recorder.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C4746ECD3D6410530A374663 /* RecorderTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D241238CB3955395AD49E2DB /* Build configuration list for PBXNativeTarget "RecorderTests" */;
+			buildPhases = (
+				D732E9A2C5465C636BC5C725 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8CB4ECADADB7C0BBF8057D2D /* PBXTargetDependency */,
+			);
+			name = RecorderTests;
+			packageProductDependencies = (
+			);
+			productName = RecorderTests;
+			productReference = 8F7C892AB4CB04EF3917C2B4 /* RecorderTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		0A0CE171AC5E092A15594BE4 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					47DDEF6E8826A43CEB926026 = {
+						ProvisioningStyle = Manual;
+					};
+					C4746ECD3D6410530A374663 = {
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = 8C5779071D8F05378EAB5A5A /* Build configuration list for PBXProject "Recorder" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = B83D9A4B5CE5CDB0352BE90B;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 54;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				47DDEF6E8826A43CEB926026 /* Recorder */,
+				C4746ECD3D6410530A374663 /* RecorderTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5EFC55EAC51212CD670FE768 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				12485D49572E7082D7DE4DB3 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7CE1C16FDD3ABA4031C744E6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				90FB52FEEBB7DC4FF1952B82 /* AudioCapture.swift in Sources */,
+				422611D7C53A2529111869A5 /* AudioSources.swift in Sources */,
+				1BF421C431C3A5243CF5F4D9 /* LiveAudioFeed.swift in Sources */,
+				EC4933D2B90ACE3C7608DEAB /* MiniRecorderView.swift in Sources */,
+				52CA5BF505A989509991587D /* NativeTranscription.swift in Sources */,
+				FC6F4473CA6CFA96D0735BFA /* RecorderApp.swift in Sources */,
+				75F2AE65F40DE501F89B4A53 /* RecorderModel.swift in Sources */,
+				B7C630081B154FAED347AED2 /* RecorderStyle.swift in Sources */,
+				299842397035133ED231C3DA /* RecorderView.swift in Sources */,
+				3B26E5D5BED7351503C2F7E3 /* RecordingMix.swift in Sources */,
+				C5A18C08A32753DF04E1D899 /* RecordingTrimView.swift in Sources */,
+				C893A2FD497FC95B79FE7E3E /* TranscriptDocument.swift in Sources */,
+				584F4CC684B70F975AE47563 /* TranscriptView.swift in Sources */,
+				994D323414183BA2729970E0 /* TranscriptionModel.swift in Sources */,
+				CA7CBCFAD2928422C71EB8AE /* TrimWaveform.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D732E9A2C5465C636BC5C725 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				40876755B9CD534011824825 /* RecorderCoreTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		8CB4ECADADB7C0BBF8057D2D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 47DDEF6E8826A43CEB926026 /* Recorder */;
+			targetProxy = AE8E2FE96CDA7BD0EC0E9063 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		13704E574D6ECAB125B0483C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = Recorder/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.recorder-self";
+				PRODUCT_NAME = Recorder;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		391D0D17212BA3065FA879E7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = Recorder/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.recorder-self";
+				PRODUCT_NAME = Recorder;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		44E2DCD26BDC7D355E0F6794 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.2;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		6DDB9F4E7D684F9752A51D17 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.recorder-self.tests";
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Recorder.app/Contents/MacOS/Recorder";
+			};
+			name = Release;
+		};
+		AC0EB0D034D63EACFA1DB4E7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "local.recorder-self.tests";
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Recorder.app/Contents/MacOS/Recorder";
+			};
+			name = Debug;
+		};
+		AE152186CC4E5C97F01CA163 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.2;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		3E1A4418A130D7607EC6C2AE /* Build configuration list for PBXNativeTarget "Recorder" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				13704E574D6ECAB125B0483C /* Debug */,
+				391D0D17212BA3065FA879E7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		8C5779071D8F05378EAB5A5A /* Build configuration list for PBXProject "Recorder" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AE152186CC4E5C97F01CA163 /* Debug */,
+				44E2DCD26BDC7D355E0F6794 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D241238CB3955395AD49E2DB /* Build configuration list for PBXNativeTarget "RecorderTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AC0EB0D034D63EACFA1DB4E7 /* Debug */,
+				6DDB9F4E7D684F9752A51D17 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 0A0CE171AC5E092A15594BE4 /* Project object */;
+}

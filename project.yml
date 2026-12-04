@@ -1,0 +1,40 @@
+name: Recorder
+options:
+  deploymentTarget:
+    macOS: '14.2'
+settings:
+  base:
+    SWIFT_VERSION: '6.0'
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: '-'
+    ENABLE_APP_SANDBOX: NO
+targets:
+  Recorder:
+    type: application
+    platform: macOS
+    sources:
+      - path: Recorder
+        excludes: [Info.plist]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.recorder-self
+        PRODUCT_NAME: Recorder
+        INFOPLIST_FILE: Recorder/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme:
+      build:
+        targets:
+          Recorder: all
+      testTargets:
+        - RecorderTests
+  RecorderTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: RecorderTests
+    dependencies:
+      - target: Recorder
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.recorder-self.tests
+        GENERATE_INFOPLIST_FILE: YES
